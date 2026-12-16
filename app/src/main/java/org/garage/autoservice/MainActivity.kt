@@ -22,7 +22,6 @@ class MainActivity : Activity() {
         setContentView(gameView)
         hideSystemUi()
 
-        // Имя запрашивается один раз за проигрыш — когда патруль ГАИ остановился
         gameView.onNameRequested = { score -> showNameDialog(score) }
     }
 
