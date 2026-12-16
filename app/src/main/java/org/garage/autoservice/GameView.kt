@@ -20,8 +20,8 @@ import kotlin.random.Random
 
 /**
  * «Автосервис: Очередь на подъёмник».
- * Адаптивная нижняя панель управления, крупные кнопки,
- * настройки в шестерёнке сверху, 5 уровней, ГАИ, лидеры и звук.
+ * Снизу — только крупный разнесённый D-pad, адаптированный под экран.
+ * Сверху — шестерёнка (настройки + свайпы), уровни, пауза и сброс прогресса.
  */
 class GameView(context: Context) : View(context) {
 
@@ -41,12 +41,12 @@ class GameView(context: Context) : View(context) {
         private const val POLICE_CENTER_Y = 165f
         private const val SIREN_TAIL_MS = 3000
 
-        private const val MIN_CONTROLS = 210f
-        private const val MAX_CONTROLS = 280f
+        private const val MIN_CONTROLS = 200f
+        private const val MAX_CONTROLS = 320f
     }
 
     private enum class State { START, PLAYING, GAME_OVER }
-    private enum class Screen { NONE, SETTINGS, LEVELS }
+    private enum class Screen { NONE, SETTINGS, LEVELS, PAUSE }
 
     private data class Car(
         var x: Int, var y: Int,
@@ -117,7 +117,7 @@ class GameView(context: Context) : View(context) {
     private var highscore = prefs.getInt("highscore", 0)
     private val leaders = mutableListOf<Entry>()
 
-    private var levelIndex = prefs.getInt("level", 0).coerceIn(0, levels.size - 1)
+    private var levelIndex = prefs.getInt("level", 0).coerceIn(0, levels.size -  ￥￥1)
     private var walls = wallsFor(levelIndex)
     private val levelWallCounts = IntArray(levels.size) { wallsFor(it).size }
 
@@ -157,6 +157,15 @@ class GameView(context: Context) : View(context) {
     private val buttons = mutableListOf<Btn>()
     private val muteRect = RectF()
     private val gearRect = RectF()
+    private val levelsRect = RectF()
+    private val pauseRect = RectF()
+    private val resetRect = RectF()
+
+    // Меню паузы
+    private val pausePanel = RectF(120f, 200f, 480f, 470f)
+    private val pauseResume = RectF(160f, 268f, 440f, 326f)
+    private val pauseRestart = RectF(160f, 340f, 440f, 398f)
+    private val pauseClose = RectF(160f, 412f, 440f, 452f)
 
     // --- Ввод ---
     private var hasAnchor = false
@@ -232,39 +241,33 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun layoutTopButtons() {
-        gearRect.set(WIDTH - 54f, 10f, WIDTH - 10f, 54f)
-        muteRect.set(WIDTH - 132f, 10f, WIDTH - 60f, 54f)
+        val y0 = 10f
+        val y1 = 54f
+        gearRect.set(WIDTH - 54f, y0, WIDTH - 10f, y1)
+        levelsRect.set(WIDTH - 106f, y0, WIDTH - 62f, y1)
+        pauseRect.set(106f, y0, 150f, y1)
+        resetRect.set(54f, y0, 98f, y1)
+        muteRect.set(10f, y0, 46f, y1)
     }
 
-    /** Нижняя панель подстраивается под пропорции экрана: кнопки всегда крупные. */
+    /** Снизу только D-pad: кнопки крупные и разнесены, высота подстраивается под экран. */
     private fun layoutControls() {
         logicalHeight = FIELD_BOTTOM + controlHeight
         buttons.clear()
 
-        val pad = 16f
-        val gap = 8f
-        val top = FIELD_BOTTOM + 12f
-        val bottom = logicalHeight - 12f
+        val pad = 26f
+        val gap = 16f
+        val top = FIELD_BOTTOM + 18f
+        val bottom = logicalHeight - 18f
         val usable = bottom - top
 
-        val size = ((usable - 2f * gap) / 3f).coerceIn(48f, 84f)
-        val clusterW = 3f * size + 2f * gap
-        val midX = pad + size + gap
+        val size = ((usable - 2f * gap) / 3f).coerceIn(54f, 104f)
+        val midX = WIDTH / 2f
 
-        buttons.add(Btn("up", RectF(midX, top, midX + size, top + size), dx = 0, dy = -1))
-        buttons.add(Btn("left", RectF(pad, top + size + gap, pad + size, top + 2f * size + gap), dx = -1, dy = 0))
-        buttons.add(Btn("right", RectF(midX + size + gap, top + size + gap, midX + 2f * size + gap, top + 2f * size + gap), dx = 1, dy = 0))
-        buttons.add(Btn("down", RectF(midX, top + 2f * (size + gap), midX + size, top + 3f * size + 2f * gap), dx = 0, dy = 1))
-
-        val rightX = pad + clusterW + 24f
-        val rightW = WIDTH - pad - rightX
-        val bw = (rightW - gap) / 2f
-        val bh = (usable - gap) / 2f
-
-        buttons.add(Btn("level", RectF(rightX, top, rightX + bw, top + bh), "УРОВЕНЬ"))
-        buttons.add(Btn("pause", RectF(rightX + bw + gap, top, rightX + 2f * bw + gap, top + bh), "ПАУЗА"))
-        buttons.add(Btn("restart", RectF(rightX, top + bh + gap, rightX + bw, top + 2f * bh + gap), "ЗАНОВО"))
-        buttons.add(Btn("swipe", RectF(rightX + bw + gap, top + bh + gap, rightX + 2f * bw + gap, top + 2f * bh + gap), "СВАЙПЫ"))
+        buttons.add(Btn("up", RectF(midX - size / 2f, top, midX + size / 2f, top + size), dx = 0, dy = -1))
+        buttons.add(Btn("left", RectF(midX - size - gap - size / 2f, top + size + gap, midX - size - gap + size / 2f, top + 2f * size + gap), dx = -1, dy = 0))
+        buttons.add(Btn("right", RectF(midX + size + gap - size / 2f, top + size + gap, midX + size + gap + size / 2f, top + 2f * size + gap), dx = 1, dy = 0))
+        buttons.add(Btn("down", RectF(midX - size / 2f, top + 2f * (size + gap), midX + size / 2f, top + 3f * size + 2f * gap), dx = 0, dy = 1))
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -511,25 +514,28 @@ class GameView(context: Context) : View(context) {
         audio.playClick()
     }
 
+    private fun openPause() {
+        if (state == State.PLAYING && screen == Screen.NONE) {
+            paused = true
+            screen = Screen.PAUSE
+            audio.pauseMusic()
+            audio.playClick()
+        }
+    }
+
+    private fun resumeFromPause() {
+        paused = false
+        screen = Screen.NONE
+        audio.resumeMusic()
+        audio.playClick()
+    }
+
     private fun buttonAt(x: Float, y: Float): Btn? = buttons.firstOrNull { it.r.contains(x, y) }
 
     private fun pressButton(b: Btn) {
         pressedId = b.id
-        when (b.id) {
-            "up", "down", "left", "right" -> { audio.playClick(); steer(b.dx, b.dy) }
-            "level" -> if (state != State.GAME_OVER) { screen = Screen.LEVELS; audio.playClick() }
-            "restart" -> { resetGame(); state = State.PLAYING; audio.playClick(); audio.startMusic() }
-            "pause" -> if (state == State.PLAYING && screen == Screen.NONE) {
-                paused = !paused
-                audio.playClick()
-                if (paused) audio.pauseMusic() else audio.resumeMusic()
-            }
-            "swipe" -> {
-                swipesEnabled = !swipesEnabled
-                prefs.edit().putBoolean("swipes", swipesEnabled).apply()
-                audio.playClick()
-            }
-        }
+        audio.playClick()
+        steer(b.dx, b.dy)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -538,21 +544,38 @@ class GameView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (muteRect.contains(lx, ly)) {
-                    pressedId = "mute"
-                    audio.toggleMute()
-                    audio.playClick()
-                    return true
-                }
+                if (muteRect.contains(lx, ly)) { pressedId = "mute"; audio.toggleMute(); audio.playClick(); return true }
                 if (gearRect.contains(lx, ly)) {
                     pressedId = "gear"
                     if (state != State.GAME_OVER) {
                         screen = if (screen == Screen.SETTINGS) Screen.NONE else Screen.SETTINGS
+                        if (screen != Screen.NONE && state == State.PLAYING) { paused = true; audio.pauseMusic() }
+                        else if (screen == Screen.NONE && paused) { paused = false; audio.resumeMusic() }
                         audio.playClick()
                     }
                     return true
                 }
+                if (levelsRect.contains(lx, ly)) {
+                    pressedId = "levels"
+                    if (state != State.GAME_OVER) {
+                        screen = if (screen == Screen.LEVELS) Screen.NONE else Screen.LEVELS
+                        if (screen != Screen.NONE && state == State.PLAYING) { paused = true; audio.pauseMusic() }
+                        else if (screen == Screen.NONE && paused) { paused = false; audio.resumeMusic() }
+                        audio.playClick()
+                    }
+                    return true
+                }
+                if (pauseRect.contains(lx, ly)) { pressedId = "pause"; if (screen == Screen.PAUSE) resumeFromPause() else openPause(); return true }
+                if (resetRect.contains(lx, ly)) {
+                    pressedId = "reset"
+                    audio.playClick()
+                    resetGame(); state = State.PLAYING; audio.startMusic()
+                    return true
+                }
+
+                if (screen == Screen.PAUSE) { handlePauseTouch(lx, ly); return true }
                 if (screen != Screen.NONE) { handleMenuTouch(lx, ly); return true }
+
                 if (ly >= FIELD_BOTTOM) {
                     controlTouch = true
                     buttonAt(lx, ly)?.let { pressButton(it) }
@@ -596,8 +619,20 @@ class GameView(context: Context) : View(context) {
         return super.onTouchEvent(event)
     }
 
+    private fun handlePauseTouch(x: Float, y: Float) {
+        when {
+            pauseResume.contains(x, y) -> resumeFromPause()
+            pauseRestart.contains(x, y) -> { resetGame(); state = State.PLAYING; screen = Screen.NONE; audio.startMusic(); audio.playClick() }
+            pauseClose.contains(x, y) -> resumeFromPause()
+        }
+    }
+
     private fun handleMenuTouch(x: Float, y: Float) {
-        if (menuClose.contains(x, y)) { screen = Screen.NONE; audio.playClick(); return }
+        if (menuClose.contains(x, y)) {
+            screen = Screen.NONE
+            if (paused && state == State.PLAYING) { paused = false; audio.resumeMusic() }
+            audio.playClick(); return
+        }
         if (screen == Screen.SETTINGS) {
             when {
                 settingsRows[0].contains(x, y) -> { wrap = !wrap; prefs.edit().putBoolean("wrap", wrap).apply(); audio.playClick() }
@@ -644,16 +679,12 @@ class GameView(context: Context) : View(context) {
             if (resultReady) drawResultPanel(canvas)
         }
         if (state == State.START) {
-            drawOverlay(canvas, "АВТОСЕРВИС: СМЕНА", "Тап по полю или кнопка направления", "Свайпы и кнопки внизу · ${lv.name}", textYellow)
-        }
-        if (paused && screen == Screen.NONE && state == State.PLAYING) {
-            fillRect(canvas, 0f, PANEL, WIDTH, FIELD_BOTTOM, Color.argb(130, 10, 12, 16))
-            text(canvas, "ПАУЗА", WIDTH / 2f, 320f, 40f, textWhite, Paint.Align.CENTER, true)
-            text(canvas, "Тап по полю или «Продолжить»", WIDTH / 2f, 356f, 20f, textGray, Paint.Align.CENTER, false)
+            drawOverlay(canvas, "АВТОСЕРВИС: СМЕНА", "Тап по полю или кнопка направления", "Свайпы в настройках · ${lv.name}", textYellow)
         }
 
         drawTopPanel(canvas, lv)
-        if (screen != Screen.NONE) drawMenu(canvas, lv)
+        if (screen == Screen.SETTINGS || screen == Screen.LEVELS) drawMenu(canvas, lv)
+        if (screen == Screen.PAUSE) drawPauseMenu(canvas, lv)
         drawControls(canvas, lv)
     }
 
@@ -684,65 +715,101 @@ class GameView(context: Context) : View(context) {
         fillRect(canvas, 0f, 0f, WIDTH, PANEL, panelBg)
         line(canvas, 0f, PANEL - 1f, WIDTH, PANEL - 1f, panelBorder, 2f)
 
-        text(canvas, "Подъёмники: $score", 16f, 28f, 20f, textYellow, Paint.Align.LEFT, true)
-        text(canvas, "Рекорд: $highscore", 16f, 52f, 15f, textGray, Paint.Align.LEFT, false)
+        text(canvas, "Подъёмники: $score", 160f, 28f, 20f, textYellow, Paint.Align.LEFT, true)
+        text(canvas, "Рекорд: $highscore", 160f, 52f, 15f, textGray, Paint.Align.LEFT, false)
 
         val speedLevel = 1 + score / 5
-        text(canvas, "Скорость x$speedLevel", WIDTH / 2f - 20f, 28f, 19f, lv.accent, Paint.Align.CENTER, true)
-        text(canvas, lv.name, WIDTH / 2f - 20f, 52f, 14f, textGray, Paint.Align.CENTER, false)
+        text(canvas, "x$speedLevel", 300f, 28f, 19f, lv.accent, Paint.Align.CENTER, true)
+        text(canvas, lv.name, 300f, 52f, 14f, textGray, Paint.Align.CENTER, false)
 
-        drawMuteButton(canvas, lv)
-        drawGearButton(canvas, lv)
+        drawIconButton(canvas, muteRect, "mute", !audio.muted, lv) { c, fg -> drawSpeaker(c, fg, !audio.muted) }
+        drawIconButton(canvas, resetRect, "reset", true, lv) { c, fg -> drawResetIcon(c, fg) }
+        drawIconButton(canvas, pauseRect, "pause", state == State.PLAYING, lv) { c, fg ->
+            if (paused || screen == Screen.PAUSE) drawPlayIcon(c, fg) else drawPauseIcon(c, fg)
+        }
+        drawIconButton(canvas, levelsRect, "levels", state != State.GAME_OVER, lv) { c, fg -> drawLevelsIcon(c, fg) }
+        drawIconButton(canvas, gearRect, "gear", state != State.GAME_OVER, lv) { c, fg -> drawGearIcon(c, fg) }
     }
 
-    private fun drawMuteButton(canvas: Canvas, lv: Level) {
-        val on = !audio.muted
-        val pressed = pressedId == "mute"
-        val border = if (on) lv.accent else panelBorder
-        roundRect(canvas, muteRect.left, muteRect.top, muteRect.right, muteRect.bottom, 10f, if (pressed) Color.rgb(66, 72, 82) else Color.rgb(34, 37, 43))
-        strokeRect(canvas, muteRect.left, muteRect.top, muteRect.right, muteRect.bottom, border, 2f)
+    private fun drawIconButton(
+        canvas: Canvas, r: RectF, id: String, enabled: Boolean, lv: Level,
+        icon: (Canvas, Int) -> Unit
+    ) {
+        val pressed = pressedId == id || (id == "gear" && screen == Screen.SETTINGS) || (id == "levels" && screen == Screen.LEVELS) || (id == "pause" && screen == Screen.PAUSE)
+        val fg = if (enabled) textWhite else Color.rgb(110, 116, 126)
+        roundRect(canvas, r.left, r.top, r.right, r.bottom, 10f, if (pressed) Color.rgb(66, 72, 82) else Color.rgb(34, 37, 43))
+        strokeRect(canvas, r.left, r.top, r.right, r.bottom, if (enabled) lv.accent else panelBorder, if (pressed) 3f else 2f)
+        icon(canvas, fg)
+    }
 
-        val cx = muteRect.left + 18f
-        val cy = muteRect.centerY()
-        val fg = if (on) textWhite else textGray
-        fillRect(canvas, cx - 7f, cy - 4f, cx - 2f, cy + 4f, fg)
+    private fun drawSpeaker(canvas: Canvas, fg: Int, on: Boolean) {
+        val cx = muteRect.left + 14f; val cy = muteRect.centerY()
+        fillRect(canvas, cx - 6f, cy - 3.5f, cx - 1.5f, cy + 3.5f, fg)
         arrowPath.reset()
-        arrowPath.moveTo(cx - 2f, cy - 4f); arrowPath.lineTo(cx + 5f, cy - 9f)
-        arrowPath.lineTo(cx + 5f, cy + 9f); arrowPath.lineTo(cx - 2f, cy + 4f)
+        arrowPath.moveTo(cx - 1.5f, cy - 3.5f); arrowPath.lineTo(cx + 4.5f, cy - 8f)
+        arrowPath.lineTo(cx + 4.5f, cy + 8f); arrowPath.lineTo(cx - 1.5f, cy + 3.5f)
         arrowPath.close()
-        paint.style = Paint.Style.FILL; paint.color = fg
-        canvas.drawPath(arrowPath, paint)
+        paint.style = Paint.Style.FILL; paint.color = fg; canvas.drawPath(arrowPath, paint)
         if (on) {
             paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f; paint.color = fg
-            canvas.drawArc(cx + 3f, cy - 8f, cx + 13f, cy + 8f, -55f, 110f, false, paint)
+            canvas.drawArc(cx + 2.5f, cy - 7f, cx + 11f, cy + 7f, -55f, 110f, false, paint)
             paint.style = Paint.Style.FILL
         } else {
-            line(canvas, cx + 6f, cy - 6f, cx + 15f, cy + 6f, textRed, 2.5f)
-            line(canvas, cx + 15f, cy - 6f, cx + 6f, cy + 6f, textRed, 2.5f)
+            line(canvas, cx + 5f, cy - 5f, cx + 13f, cy + 5f, textRed, 2.4f)
+            line(canvas, cx + 13f, cy - 5f, cx + 5f, cy + 5f, textRed, 2.4f)
         }
-        text(canvas, if (on) "ВКЛ" else "ВЫКЛ", muteRect.left + 38f, cy + 5f, 13f, fg, Paint.Align.LEFT, true)
     }
 
-    private fun drawGearButton(canvas: Canvas, lv: Level) {
-        val enabled = state != State.GAME_OVER
-        val pressed = pressedId == "gear" || screen == Screen.SETTINGS
-        val fg = if (enabled) textWhite else Color.rgb(110, 116, 126)
-        roundRect(canvas, gearRect.left, gearRect.top, gearRect.right, gearRect.bottom, 10f, if (pressed) Color.rgb(66, 72, 82) else Color.rgb(34, 37, 43))
-        strokeRect(canvas, gearRect.left, gearRect.top, gearRect.right, gearRect.bottom, if (enabled) lv.accent else panelBorder, if (pressed) 3f else 2f)
+    private fun drawResetIcon(canvas: Canvas, fg: Int) {
+        val cx = resetRect.centerX(); val cy = resetRect.centerY()
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f; paint.color = fg
+        canvas.drawArc(cx - 9f, cy - 9f, cx + 9f, cy + 9f, -40f, 300f, false, paint)
+        paint.style = Paint.Style.FILL
+        arrowPath.reset()
+        arrowPath.moveTo(cx + 9f, cy - 4f); arrowPath.lineTo(cx + 13f, cy + 3f); arrowPath.lineTo(cx + 5f, cy + 3f)
+        arrowPath.close()
+        paint.color = fg; canvas.drawPath(arrowPath, paint)
+    }
 
+    private fun drawPauseIcon(canvas: Canvas, fg: Int) {
+        val cx = pauseRect.centerX(); val cy = pauseRect.centerY()
+        roundRect(canvas, cx - 7f, cy - 8f, cx - 2f, cy + 8f, 1.5f, fg)
+        roundRect(canvas, cx + 2f, cy - 8f, cx + 7f, cy + 8f, 1.5f, fg)
+    }
+
+    private fun drawPlayIcon(canvas: Canvas, fg: Int) {
+        val cx = pauseRect.centerX(); val cy = pauseRect.centerY()
+        arrowPath.reset()
+        arrowPath.moveTo(cx - 6f, cy - 8f); arrowPath.lineTo(cx + 8f, cy); arrowPath.lineTo(cx - 6f, cy + 8f)
+        arrowPath.close()
+        paint.style = Paint.Style.FILL; paint.color = fg; canvas.drawPath(arrowPath, paint)
+    }
+
+    private fun drawLevelsIcon(canvas: Canvas, fg: Int) {
+        val cx = levelsRect.centerX(); val cy = levelsRect.centerY()
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 2.4f; paint.color = fg
+        for (i in 0 until 3) {
+            val yy = cy - 7f + i * 7f
+            canvas.drawLine(cx - 9f, yy, cx + 9f, yy, paint)
+        }
+        paint.style = Paint.Style.FILL
+        for (i in 0 until 3) circle(canvas, cx - 9f, cy - 7f + i * 7f, 2.4f, fg)
+    }
+
+    private fun drawGearIcon(canvas: Canvas, fg: Int) {
         val cx = gearRect.centerX(); val cy = gearRect.centerY()
         val save = canvas.save()
         canvas.translate(cx, cy)
         for (i in 0 until 8) {
             val tooth = canvas.save()
             canvas.rotate(i * 45f)
-            fillRect(canvas, -2.6f, -15f, 2.6f, -9f, fg)
+            fillRect(canvas, -2.4f, -13f, 2.4f, -8f, fg)
             canvas.restoreToCount(tooth)
         }
-        paint.style = Paint.Style.STROKE; paint.strokeWidth = 4f; paint.color = fg
-        canvas.drawCircle(0f, 0f, 8.5f, paint)
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 3.6f; paint.color = fg
+        canvas.drawCircle(0f, 0f, 7.5f, paint)
         paint.style = Paint.Style.FILL
-        circle(canvas, 0f, 0f, 3.2f, Color.rgb(34, 37, 43))
+        circle(canvas, 0f, 0f, 2.8f, Color.rgb(34, 37, 43))
         canvas.restoreToCount(save)
     }
 
@@ -852,7 +919,7 @@ class GameView(context: Context) : View(context) {
             text(canvas, e.score.toString(), WIDTH - 64f, y, 18f, c, Paint.Align.RIGHT, true)
         }
         if (rows == 0) text(canvas, "Пока пусто — вы первый!", cx, 340f, 18f, textGray, Paint.Align.CENTER, false)
-        text(canvas, "Тап по полю или «Заново» — новая смена", cx, 498f, 18f, textGray, Paint.Align.CENTER, false)
+        text(canvas, "Тап по полю или «Сброс» сверху — новая смена", cx, 498f, 18f, textGray, Paint.Align.CENTER, false)
     }
 
     private fun drawOverlay(canvas: Canvas, title: String, subtitle: String, extra: String, titleColor: Int) {
@@ -863,47 +930,40 @@ class GameView(context: Context) : View(context) {
         text(canvas, extra, cx, cy + 46f, 20f, textGray, Paint.Align.CENTER, false)
     }
 
+    private fun drawPauseMenu(canvas: Canvas, lv: Level) {
+        fillRect(canvas, 0f, PANEL, WIDTH, FIELD_BOTTOM, Color.argb(150, 10, 12, 16))
+        roundRect(canvas, pausePanel.left, pausePanel.top, pausePanel.right, pausePanel.bottom, 16f, Color.rgb(24, 27, 33))
+        strokeRect(canvas, pausePanel.left, pausePanel.top, pausePanel.right, pausePanel.bottom, lv.accent, 2f)
+        text(canvas, "ПАУЗА", pausePanel.centerX(), 244f, 28f, textWhite, Paint.Align.CENTER, true)
+        drawMenuButton(canvas, pauseResume, "ПРОДОЛЖИТЬ", lv.accent)
+        drawMenuButton(canvas, pauseRestart, "НОВАЯ СМЕНА", lv.accent)
+        drawMenuButton(canvas, pauseClose, "ЗАКРЫТЬ", panelBorder, dark = true)
+    }
+
+    private fun drawMenuButton(canvas: Canvas, r: RectF, label: String, accent: Int, dark: Boolean = false) {
+        roundRect(canvas, r.left, r.top, r.right, r.bottom, 12f, if (dark) Color.rgb(40, 44, 52) else accent)
+        val fg = if (dark) textWhite else Color.rgb(16, 18, 22)
+        text(canvas, label, r.centerX(), r.centerY() + 7f, 18f, fg, Paint.Align.CENTER, true)
+    }
+
     private fun drawControls(canvas: Canvas, lv: Level) {
         fillRect(canvas, 0f, FIELD_BOTTOM, WIDTH, logicalHeight, panelBg)
         line(canvas, 0f, FIELD_BOTTOM, WIDTH, FIELD_BOTTOM, panelBorder, 2f)
 
         for (b in buttons) {
-            val enabled = when (b.id) {
-                "up", "down", "left", "right" -> (state == State.START || state == State.PLAYING) && screen == Screen.NONE && !paused
-                "level" -> state != State.GAME_OVER && screen == Screen.NONE
-                "pause" -> state == State.PLAYING && screen == Screen.NONE
-                "restart" -> screen == Screen.NONE
-                "swipe" -> screen == Screen.NONE
-                else -> false
-            }
+            val enabled = (state == State.START || state == State.PLAYING) && screen == Screen.NONE && !paused
             val pressed = pressedId == b.id
-            val fill = if (pressed) Color.argb(90, Color.red(lv.accent), Color.green(lv.accent), Color.blue(lv.accent)) else surface
+            val fill = if (pressed) Color.argb(95, Color.red(lv.accent), Color.green(lv.accent), Color.blue(lv.accent)) else surface
             val border = if (enabled) lv.accent else panelBorder
-            roundRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, 12f, if (enabled) fill else Color.rgb(40, 43, 49))
-            strokeRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, border, if (pressed) 4f else 2f)
+            roundRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, 16f, if (enabled) fill else Color.rgb(40, 43, 49))
+            strokeRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, border, if (pressed) 5f else 3f)
 
             val cx = b.r.centerX(); val cy = b.r.centerY()
             val fg = if (enabled) textWhite else Color.rgb(110, 116, 126)
-
-            if (b.dx != 0 || b.dy != 0) {
-                drawArrow(canvas, cx, cy, b.dx, b.dy, fg, min(b.r.width(), b.r.height()) * 0.26f)
-            } else {
-                val main: String
-                val sub: String
-                when (b.id) {
-                    "level" -> { main = "УРОВЕНЬ"; sub = lv.name }
-                    "pause" -> { main = if (paused) "ПРОДОЛЖИТЬ" else "ПАУЗА"; sub = if (paused) "смену" else "игру" }
-                    "restart" -> { main = "ЗАНОВО"; sub = "смена" }
-                    "swipe" -> { main = "СВАЙПЫ"; sub = if (swipesEnabled) "включены" else "выключены" }
-                    else -> { main = b.label; sub = "" }
-                }
-                val mainSize = if (b.id == "pause" && paused) 15f else 18f
-                text(canvas, main, cx, cy - 2f, mainSize, fg, Paint.Align.CENTER, true)
-                if (sub.isNotEmpty()) text(canvas, sub, cx, cy + 20f, 13f, if (enabled) textGray else Color.rgb(90, 96, 106), Paint.Align.CENTER, false)
-            }
+            drawArrow(canvas, cx, cy, b.dx, b.dy, fg, min(b.r.width(), b.r.height()) * 0.30f)
         }
 
-        text(canvas, if (wrap) "Края: проезд" else "Края: стена", WIDTH / 2f, logicalHeight - 5f, 12f, textGray, Paint.Align.CENTER, false)
+        text(canvas, if (wrap) "Края: проезд" else "Края: стена", WIDTH / 2f, logicalHeight - 6f, 12f, textGray, Paint.Align.CENTER, false)
     }
 
     private fun drawMenu(canvas: Canvas, lv: Level) {
@@ -914,9 +974,9 @@ class GameView(context: Context) : View(context) {
         if (screen == Screen.SETTINGS) {
             text(canvas, "НАСТРОЙКИ", cx, 146f, 30f, textWhite, Paint.Align.CENTER, true)
             drawToggleRow(canvas, settingsRows[0], "Проезд сквозь края", "Колонна появляется с противоположной стороны", wrap, lv.accent)
-            drawToggleRow(canvas, settingsRows[1], "Управление свайпами", "Кнопки внизу работают всегда", swipesEnabled, lv.accent)
+            drawToggleRow(canvas, settingsRows[1], "Управление свайпами", "Кнопки-стрелки работают всегда", swipesEnabled, lv.accent)
             drawToggleRow(canvas, settingsRows[2], "Плавное движение", "Интерполяция между клетками", smoothEnabled, lv.accent)
-            text(canvas, "Звук переключается кнопкой в правом верхнем углу.", cx, 480f, 16f, textGray, Paint.Align.CENTER, false)
+            text(canvas, "Звук переключается первой кнопкой слева вверху.", cx, 480f, 16f, textGray, Paint.Align.CENTER, false)
         } else {
             text(canvas, "ВЫБОР УРОВНЯ", cx, 136f, 30f, textWhite, Paint.Align.CENTER, true)
             for (i in levels.indices) {
