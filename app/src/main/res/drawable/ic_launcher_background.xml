@@ -1,0 +1,50 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Графитовый пол ремзоны -->
+    <path
+        android:fillColor="#23262B"
+        android:pathData="M0,0 h108 v108 h-108 z" />
+
+    <!-- Тёплое свечение под автомобилем -->
+    <path
+        android:fillColor="#F5C314"
+        android:fillAlpha="0.06"
+        android:pathData="M14,54 a40,40 0 1 0 80,0 a40,40 0 1 0 -80,0 z" />
+    <path
+        android:fillColor="#F5C314"
+        android:fillAlpha="0.08"
+        android:pathData="M24,54 a30,30 0 1 0 60,0 a30,30 0 1 0 -60,0 z" />
+    <path
+        android:fillColor="#F5C314"
+        android:fillAlpha="0.10"
+        android:pathData="M34,54 a20,20 0 1 0 40,0 a20,20 0 1 0 -40,0 z" />
+
+    <!-- Разметка плитки -->
+    <path
+        android:strokeColor="#2D3138"
+        android:strokeWidth="0.8"
+        android:pathData="M13.5,0 V108 M27,0 V108 M40.5,0 V108 M54,0 V108 M67.5,0 V108 M81,0 V108 M94.5,0 V108 M0,13.5 H108 M0,27 H108 M0,40.5 H108 M0,54 H108 M0,67.5 H108 M0,81 H108 M0,94.5 H108" />
+
+    <!-- Аварийная полоса -->
+    <path
+        android:fillColor="#E14B2D"
+        android:pathData="M8,92 h92 v4 h-92 z" />
+    <path
+        android:fillColor="#141619"
+        android:fillAlpha="0.55"
+        android:pathData="M8,96 h92 v1.5 h-92 z" />
+
+    <!-- Искры -->
+    <path
+        android:fillColor="#35E0FF"
+        android:fillAlpha="0.85"
+        android:pathData="M24.8,74 a1.2,1.2 0 1 0 2.4,0 a1.2,1.2 0 1 0 -2.4,0 z" />
+    <path
+        android:fillColor="#35E0FF"
+        android:fillAlpha="0.6"
+        android:pathData="M83,38 a1,1 0 1 0 2,0 a1,1 0 1 0 -2,0 z" />
+</vector>
