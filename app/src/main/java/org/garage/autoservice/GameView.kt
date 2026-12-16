@@ -20,19 +20,17 @@ import kotlin.random.Random
 
 /**
  * «Автосервис: Очередь на подъёмник».
- * Плавная колонна авто, крупный патруль ГАИ, таблица лидеров,
- * нижняя панель кнопок + свайпы, настройки, 5 уровней и живой звук.
+ * Адаптивная нижняя панель управления, крупные кнопки,
+ * настройки в шестерёнке сверху, 5 уровней, ГАИ, лидеры и звук.
  */
 class GameView(context: Context) : View(context) {
 
     companion object {
         private const val GRID = 20
         private const val CELL = 30f
-        private const val PANEL = 50f
+        private const val PANEL = 64f
         private const val FIELD = 600f
-        private const val CONTROLS = 150f
         private const val WIDTH = 600f
-        private const val HEIGHT = PANEL + FIELD + CONTROLS
         private const val FIELD_BOTTOM = PANEL + FIELD
 
         private const val BASE_FPS = 7.0
@@ -42,6 +40,9 @@ class GameView(context: Context) : View(context) {
         private const val POLICE_SPEED = 420f
         private const val POLICE_CENTER_Y = 165f
         private const val SIREN_TAIL_MS = 3000
+
+        private const val MIN_CONTROLS = 210f
+        private const val MAX_CONTROLS = 280f
     }
 
     private enum class State { START, PLAYING, GAME_OVER }
@@ -73,7 +74,7 @@ class GameView(context: Context) : View(context) {
         var life: Float, val maxLife: Float, val color: Int, val size: Float
     )
 
-    // --- Палитра ---
+    // --- Палитра ремзоны ---
     private val panelBg = Color.rgb(26, 28, 32)
     private val panelBorder = Color.rgb(70, 75, 84)
     private val textWhite = Color.rgb(240, 242, 245)
@@ -147,9 +148,20 @@ class GameView(context: Context) : View(context) {
     private var lastAddedScore = -1
     private var stepAccumulator = 0.0
 
-    // --- Экран / ввод ---
-    private var scale = 1f; private var offX = 0f; private var offY = 0f
-    private var hasAnchor = false; private var anchorX = 0f; private var anchorY = 0f
+    // --- Адаптивная геометрия ---
+    private var controlHeight = 240f
+    private var logicalHeight = FIELD_BOTTOM + controlHeight
+    private var scale = 1f
+    private var offX = 0f
+    private var offY = 0f
+    private val buttons = mutableListOf<Btn>()
+    private val muteRect = RectF()
+    private val gearRect = RectF()
+
+    // --- Ввод ---
+    private var hasAnchor = false
+    private var anchorX = 0f
+    private var anchorY = 0f
     private var controlTouch = false
     private var pressedId: String? = null
     private var running = false
@@ -157,19 +169,6 @@ class GameView(context: Context) : View(context) {
 
     var onNameRequested: ((score: Int) -> Unit)? = null
 
-    private val buttons = listOf(
-        Btn("up", RectF(82f, 654f, 128f, 700f), dx = 0, dy = -1),
-        Btn("left", RectF(34f, 702f, 80f, 748f), dx = -1, dy = 0),
-        Btn("right", RectF(130f, 702f, 176f, 748f), dx = 1, dy = 0),
-        Btn("down", RectF(82f, 750f, 128f, 796f), dx = 0, dy = 1),
-        Btn("level", RectF(210f, 660f, 390f, 704f), "УРОВЕНЬ"),
-        Btn("settings", RectF(210f, 712f, 390f, 756f), "НАСТРОЙКИ"),
-        Btn("restart", RectF(210f, 764f, 390f, 796f), "ЗАНОВО"),
-        Btn("pause", RectF(420f, 660f, 566f, 724f), "ПАУЗА"),
-        Btn("swipe", RectF(420f, 732f, 566f, 796f), "СВАЙПЫ")
-    )
-
-    private val muteRect = RectF(468f, 58f, 592f, 94f)
     private val menuPanel = RectF(50f, 104f, 550f, 612f)
     private val menuClose = RectF(90f, 548f, 510f, 596f)
     private val settingsRows = listOf(
@@ -193,6 +192,8 @@ class GameView(context: Context) : View(context) {
 
     init {
         loadLeaders()
+        layoutTopButtons()
+        layoutControls()
         resetGame()
         isFocusable = true
     }
@@ -230,12 +231,54 @@ class GameView(context: Context) : View(context) {
         resultReady = true
     }
 
+    private fun layoutTopButtons() {
+        gearRect.set(WIDTH - 54f, 10f, WIDTH - 10f, 54f)
+        muteRect.set(WIDTH - 132f, 10f, WIDTH - 60f, 54f)
+    }
+
+    /** Нижняя панель подстраивается под пропорции экрана: кнопки всегда крупные. */
+    private fun layoutControls() {
+        logicalHeight = FIELD_BOTTOM + controlHeight
+        buttons.clear()
+
+        val pad = 16f
+        val gap = 8f
+        val top = FIELD_BOTTOM + 12f
+        val bottom = logicalHeight - 12f
+        val usable = bottom - top
+
+        val size = ((usable - 2f * gap) / 3f).coerceIn(48f, 84f)
+        val clusterW = 3f * size + 2f * gap
+        val midX = pad + size + gap
+
+        buttons.add(Btn("up", RectF(midX, top, midX + size, top + size), dx = 0, dy = -1))
+        buttons.add(Btn("left", RectF(pad, top + size + gap, pad + size, top + 2f * size + gap), dx = -1, dy = 0))
+        buttons.add(Btn("right", RectF(midX + size + gap, top + size + gap, midX + 2f * size + gap, top + 2f * size + gap), dx = 1, dy = 0))
+        buttons.add(Btn("down", RectF(midX, top + 2f * (size + gap), midX + size, top + 3f * size + 2f * gap), dx = 0, dy = 1))
+
+        val rightX = pad + clusterW + 24f
+        val rightW = WIDTH - pad - rightX
+        val bw = (rightW - gap) / 2f
+        val bh = (usable - gap) / 2f
+
+        buttons.add(Btn("level", RectF(rightX, top, rightX + bw, top + bh), "УРОВЕНЬ"))
+        buttons.add(Btn("pause", RectF(rightX + bw + gap, top, rightX + 2f * bw + gap, top + bh), "ПАУЗА"))
+        buttons.add(Btn("restart", RectF(rightX, top + bh + gap, rightX + bw, top + 2f * bh + gap), "ЗАНОВО"))
+        buttons.add(Btn("swipe", RectF(rightX + bw + gap, top + bh + gap, rightX + 2f * bw + gap, top + 2f * bh + gap), "СВАЙПЫ"))
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w == 0 || h == 0) return
-        scale = min(w / WIDTH, h / HEIGHT)
+
+        val widthScale = w / WIDTH
+        val available = h / widthScale - FIELD_BOTTOM
+        controlHeight = available.coerceIn(MIN_CONTROLS, MAX_CONTROLS)
+        layoutControls()
+
+        scale = min(w / WIDTH, h / logicalHeight)
         offX = (w - WIDTH * scale) / 2f
-        offY = (h - HEIGHT * scale) / 2f
+        offY = (h - logicalHeight * scale) / 2f
     }
 
     private fun resetGame() {
@@ -425,9 +468,7 @@ class GameView(context: Context) : View(context) {
             val a = Random.nextFloat() * 6.2832f
             val sp = 50f + Random.nextFloat() * 120f
             val life = 0.25f + Random.nextFloat() * 0.35f
-            sparks.add(
-                Spark(cx, cy, kotlin.math.cos(a) * sp, kotlin.math.sin(a) * sp - 40f, life, life, accent, 1.4f + Random.nextFloat() * 1.8f)
-            )
+            sparks.add(Spark(cx, cy, kotlin.math.cos(a) * sp, kotlin.math.sin(a) * sp - 40f, life, life, accent, 1.4f + Random.nextFloat() * 1.8f))
         }
     }
 
@@ -477,7 +518,6 @@ class GameView(context: Context) : View(context) {
         when (b.id) {
             "up", "down", "left", "right" -> { audio.playClick(); steer(b.dx, b.dy) }
             "level" -> if (state != State.GAME_OVER) { screen = Screen.LEVELS; audio.playClick() }
-            "settings" -> if (state != State.GAME_OVER) { screen = Screen.SETTINGS; audio.playClick() }
             "restart" -> { resetGame(); state = State.PLAYING; audio.playClick(); audio.startMusic() }
             "pause" -> if (state == State.PLAYING && screen == Screen.NONE) {
                 paused = !paused
@@ -499,8 +539,17 @@ class GameView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (muteRect.contains(lx, ly)) {
+                    pressedId = "mute"
                     audio.toggleMute()
                     audio.playClick()
+                    return true
+                }
+                if (gearRect.contains(lx, ly)) {
+                    pressedId = "gear"
+                    if (state != State.GAME_OVER) {
+                        screen = if (screen == Screen.SETTINGS) Screen.NONE else Screen.SETTINGS
+                        audio.playClick()
+                    }
                     return true
                 }
                 if (screen != Screen.NONE) { handleMenuTouch(lx, ly); return true }
@@ -604,7 +653,6 @@ class GameView(context: Context) : View(context) {
         }
 
         drawTopPanel(canvas, lv)
-        drawMuteButton(canvas, lv)
         if (screen != Screen.NONE) drawMenu(canvas, lv)
         drawControls(canvas, lv)
     }
@@ -617,7 +665,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawGridFloor(canvas: Canvas, lv: Level) {
-        fillRect(canvas, 0f, 0f, WIDTH, HEIGHT, lv.bg)
+        fillRect(canvas, 0f, 0f, WIDTH, logicalHeight, lv.bg)
         for (x in 0..GRID) line(canvas, x * CELL, PANEL, x * CELL, FIELD_BOTTOM, lv.grid, 1f)
         for (y in 0..GRID) line(canvas, 0f, y * CELL + PANEL, WIDTH, y * CELL + PANEL, lv.grid, 1f)
     }
@@ -635,37 +683,67 @@ class GameView(context: Context) : View(context) {
     private fun drawTopPanel(canvas: Canvas, lv: Level) {
         fillRect(canvas, 0f, 0f, WIDTH, PANEL, panelBg)
         line(canvas, 0f, PANEL - 1f, WIDTH, PANEL - 1f, panelBorder, 2f)
+
+        text(canvas, "Подъёмники: $score", 16f, 28f, 20f, textYellow, Paint.Align.LEFT, true)
+        text(canvas, "Рекорд: $highscore", 16f, 52f, 15f, textGray, Paint.Align.LEFT, false)
+
         val speedLevel = 1 + score / 5
-        text(canvas, "Подъёмники: $score", 16f, 33f, 22f, textYellow, Paint.Align.LEFT, true)
-        text(canvas, "x$speedLevel", WIDTH / 2f, 33f, 22f, lv.accent, Paint.Align.CENTER, true)
-        text(canvas, "Рекорд: $highscore", WIDTH - 16f, 33f, 22f, textWhite, Paint.Align.RIGHT, true)
+        text(canvas, "Скорость x$speedLevel", WIDTH / 2f - 20f, 28f, 19f, lv.accent, Paint.Align.CENTER, true)
+        text(canvas, lv.name, WIDTH / 2f - 20f, 52f, 14f, textGray, Paint.Align.CENTER, false)
+
+        drawMuteButton(canvas, lv)
+        drawGearButton(canvas, lv)
     }
 
     private fun drawMuteButton(canvas: Canvas, lv: Level) {
         val on = !audio.muted
+        val pressed = pressedId == "mute"
         val border = if (on) lv.accent else panelBorder
-        roundRect(canvas, muteRect.left, muteRect.top, muteRect.right, muteRect.bottom, 10f, Color.argb(215, 26, 28, 32))
+        roundRect(canvas, muteRect.left, muteRect.top, muteRect.right, muteRect.bottom, 10f, if (pressed) Color.rgb(66, 72, 82) else Color.rgb(34, 37, 43))
         strokeRect(canvas, muteRect.left, muteRect.top, muteRect.right, muteRect.bottom, border, 2f)
 
-        val cx = muteRect.left + 22f
+        val cx = muteRect.left + 18f
         val cy = muteRect.centerY()
         val fg = if (on) textWhite else textGray
-        fillRect(canvas, cx - 8f, cy - 4f, cx - 3f, cy + 4f, fg)
+        fillRect(canvas, cx - 7f, cy - 4f, cx - 2f, cy + 4f, fg)
         arrowPath.reset()
-        arrowPath.moveTo(cx - 3f, cy - 4f); arrowPath.lineTo(cx + 4f, cy - 10f)
-        arrowPath.lineTo(cx + 4f, cy + 10f); arrowPath.lineTo(cx - 3f, cy + 4f)
+        arrowPath.moveTo(cx - 2f, cy - 4f); arrowPath.lineTo(cx + 5f, cy - 9f)
+        arrowPath.lineTo(cx + 5f, cy + 9f); arrowPath.lineTo(cx - 2f, cy + 4f)
         arrowPath.close()
         paint.style = Paint.Style.FILL; paint.color = fg
         canvas.drawPath(arrowPath, paint)
         if (on) {
             paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f; paint.color = fg
-            canvas.drawArc(cx + 2f, cy - 9f, cx + 14f, cy + 9f, -55f, 110f, false, paint)
+            canvas.drawArc(cx + 3f, cy - 8f, cx + 13f, cy + 8f, -55f, 110f, false, paint)
             paint.style = Paint.Style.FILL
         } else {
-            line(canvas, cx + 6f, cy - 6f, cx + 16f, cy + 6f, textRed, 2.5f)
-            line(canvas, cx + 16f, cy - 6f, cx + 6f, cy + 6f, textRed, 2.5f)
+            line(canvas, cx + 6f, cy - 6f, cx + 15f, cy + 6f, textRed, 2.5f)
+            line(canvas, cx + 15f, cy - 6f, cx + 6f, cy + 6f, textRed, 2.5f)
         }
-        text(canvas, if (on) "ЗВУК ВКЛ" else "ЗВУК ВЫКЛ", muteRect.left + 44f, cy + 5f, 13f, fg, Paint.Align.LEFT, true)
+        text(canvas, if (on) "ВКЛ" else "ВЫКЛ", muteRect.left + 38f, cy + 5f, 13f, fg, Paint.Align.LEFT, true)
+    }
+
+    private fun drawGearButton(canvas: Canvas, lv: Level) {
+        val enabled = state != State.GAME_OVER
+        val pressed = pressedId == "gear" || screen == Screen.SETTINGS
+        val fg = if (enabled) textWhite else Color.rgb(110, 116, 126)
+        roundRect(canvas, gearRect.left, gearRect.top, gearRect.right, gearRect.bottom, 10f, if (pressed) Color.rgb(66, 72, 82) else Color.rgb(34, 37, 43))
+        strokeRect(canvas, gearRect.left, gearRect.top, gearRect.right, gearRect.bottom, if (enabled) lv.accent else panelBorder, if (pressed) 3f else 2f)
+
+        val cx = gearRect.centerX(); val cy = gearRect.centerY()
+        val save = canvas.save()
+        canvas.translate(cx, cy)
+        for (i in 0 until 8) {
+            val tooth = canvas.save()
+            canvas.rotate(i * 45f)
+            fillRect(canvas, -2.6f, -15f, 2.6f, -9f, fg)
+            canvas.restoreToCount(tooth)
+        }
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 4f; paint.color = fg
+        canvas.drawCircle(0f, 0f, 8.5f, paint)
+        paint.style = Paint.Style.FILL
+        circle(canvas, 0f, 0f, 3.2f, Color.rgb(34, 37, 43))
+        canvas.restoreToCount(save)
     }
 
     private fun drawLift(canvas: Canvas, lv: Level) {
@@ -725,7 +803,6 @@ class GameView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL; paint.color = Color.argb(110, 0, 0, 0)
         canvas.drawOval(policeCenterX - 42f, POLICE_CENTER_Y + 26f, policeCenterX + 42f, POLICE_CENTER_Y + 40f, paint)
 
-        // световые конусы мигалки поверх поля
         if (sirenOn) {
             circle(canvas, policeCenterX - 14f, POLICE_CENTER_Y, 78f, Color.argb(26, 45, 140, 255))
             circle(canvas, policeCenterX + 14f, POLICE_CENTER_Y, 78f, Color.argb(26, 235, 77, 75))
@@ -787,12 +864,13 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun drawControls(canvas: Canvas, lv: Level) {
-        fillRect(canvas, 0f, FIELD_BOTTOM, WIDTH, HEIGHT, panelBg)
+        fillRect(canvas, 0f, FIELD_BOTTOM, WIDTH, logicalHeight, panelBg)
         line(canvas, 0f, FIELD_BOTTOM, WIDTH, FIELD_BOTTOM, panelBorder, 2f)
+
         for (b in buttons) {
             val enabled = when (b.id) {
                 "up", "down", "left", "right" -> (state == State.START || state == State.PLAYING) && screen == Screen.NONE && !paused
-                "level", "settings" -> state != State.GAME_OVER && screen == Screen.NONE
+                "level" -> state != State.GAME_OVER && screen == Screen.NONE
                 "pause" -> state == State.PLAYING && screen == Screen.NONE
                 "restart" -> screen == Screen.NONE
                 "swipe" -> screen == Screen.NONE
@@ -801,23 +879,31 @@ class GameView(context: Context) : View(context) {
             val pressed = pressedId == b.id
             val fill = if (pressed) Color.argb(90, Color.red(lv.accent), Color.green(lv.accent), Color.blue(lv.accent)) else surface
             val border = if (enabled) lv.accent else panelBorder
-            roundRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, 10f, if (enabled) fill else Color.rgb(40, 43, 49))
-            strokeRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, border, if (pressed) 3f else 2f)
+            roundRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, 12f, if (enabled) fill else Color.rgb(40, 43, 49))
+            strokeRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, border, if (pressed) 4f else 2f)
+
             val cx = b.r.centerX(); val cy = b.r.centerY()
             val fg = if (enabled) textWhite else Color.rgb(110, 116, 126)
-            if (b.dx != 0 || b.dy != 0) drawArrow(canvas, cx, cy, b.dx, b.dy, fg)
-            else {
-                val label = when (b.id) {
-                    "pause" -> if (paused) "ПРОДОЛЖИТЬ" else "ПАУЗА"
-                    "swipe" -> if (swipesEnabled) "СВАЙПЫ: ВКЛ" else "СВАЙПЫ: ВЫКЛ"
-                    "level" -> "УРОВЕНЬ: ${lv.name}"
-                    else -> b.label
+
+            if (b.dx != 0 || b.dy != 0) {
+                drawArrow(canvas, cx, cy, b.dx, b.dy, fg, min(b.r.width(), b.r.height()) * 0.26f)
+            } else {
+                val main: String
+                val sub: String
+                when (b.id) {
+                    "level" -> { main = "УРОВЕНЬ"; sub = lv.name }
+                    "pause" -> { main = if (paused) "ПРОДОЛЖИТЬ" else "ПАУЗА"; sub = if (paused) "смену" else "игру" }
+                    "restart" -> { main = "ЗАНОВО"; sub = "смена" }
+                    "swipe" -> { main = "СВАЙПЫ"; sub = if (swipesEnabled) "включены" else "выключены" }
+                    else -> { main = b.label; sub = "" }
                 }
-                val size = if (b.id == "level" || b.id == "swipe") 14f else 16f
-                text(canvas, label, cx, cy + 6f, size, fg, Paint.Align.CENTER, true)
+                val mainSize = if (b.id == "pause" && paused) 15f else 18f
+                text(canvas, main, cx, cy - 2f, mainSize, fg, Paint.Align.CENTER, true)
+                if (sub.isNotEmpty()) text(canvas, sub, cx, cy + 20f, 13f, if (enabled) textGray else Color.rgb(90, 96, 106), Paint.Align.CENTER, false)
             }
         }
-        text(canvas, if (wrap) "Края: проезд" else "Края: стена", 493f, 652f, 12f, textGray, Paint.Align.CENTER, false)
+
+        text(canvas, if (wrap) "Края: проезд" else "Края: стена", WIDTH / 2f, logicalHeight - 5f, 12f, textGray, Paint.Align.CENTER, false)
     }
 
     private fun drawMenu(canvas: Canvas, lv: Level) {
@@ -859,13 +945,13 @@ class GameView(context: Context) : View(context) {
         circle(canvas, if (on) pill.right - 15f else pill.left + 15f, pill.centerY(), 11f, Color.rgb(240, 242, 245))
     }
 
-    private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, dx: Int, dy: Int, color: Int) {
+    private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, dx: Int, dy: Int, color: Int, s: Float) {
         arrowPath.reset()
         when {
-            dy == -1 -> { arrowPath.moveTo(cx, cy - 9f); arrowPath.lineTo(cx - 8f, cy + 6f); arrowPath.lineTo(cx + 8f, cy + 6f) }
-            dy == 1 -> { arrowPath.moveTo(cx, cy + 9f); arrowPath.lineTo(cx - 8f, cy - 6f); arrowPath.lineTo(cx + 8f, cy - 6f) }
-            dx == -1 -> { arrowPath.moveTo(cx - 9f, cy); arrowPath.lineTo(cx + 6f, cy - 8f); arrowPath.lineTo(cx + 6f, cy + 8f) }
-            else -> { arrowPath.moveTo(cx + 9f, cy); arrowPath.lineTo(cx - 6f, cy - 8f); arrowPath.lineTo(cx - 6f, cy + 8f) }
+            dy == -1 -> { arrowPath.moveTo(cx, cy - s); arrowPath.lineTo(cx - s * 0.9f, cy + s * 0.7f); arrowPath.lineTo(cx + s * 0.9f, cy + s * 0.7f) }
+            dy == 1 -> { arrowPath.moveTo(cx, cy + s); arrowPath.lineTo(cx - s * 0.9f, cy - s * 0.7f); arrowPath.lineTo(cx + s * 0.9f, cy - s * 0.7f) }
+            dx == -1 -> { arrowPath.moveTo(cx - s, cy); arrowPath.lineTo(cx + s * 0.7f, cy - s * 0.9f); arrowPath.lineTo(cx + s * 0.7f, cy + s * 0.9f) }
+            else -> { arrowPath.moveTo(cx + s, cy); arrowPath.lineTo(cx - s * 0.7f, cy - s * 0.9f); arrowPath.lineTo(cx - s * 0.7f, cy + s * 0.9f) }
         }
         arrowPath.close()
         paint.style = Paint.Style.FILL; paint.color = color
