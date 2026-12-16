@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -18,8 +20,8 @@ import kotlin.random.Random
 
 /**
  * «Автосервис: Очередь на подъёмник».
- * Плавная интерполяция движения колонны, крупный патруль ГАИ поверх поля,
- * таблица лидеров и ввод имени после проигрыша.
+ * Плавная колонна авто, крупный патруль ГАИ, таблица лидеров,
+ * нижняя панель кнопок + свайпы, настройки и 5 уровней со стенами.
  */
 class GameView(context: Context) : View(context) {
 
@@ -27,43 +29,52 @@ class GameView(context: Context) : View(context) {
         private const val GRID = 20
         private const val CELL = 30f
         private const val PANEL = 50f
+        private const val FIELD = 600f
+        private const val CONTROLS = 150f
         private const val WIDTH = 600f
-        private const val HEIGHT = 650f
+        private const val HEIGHT = PANEL + FIELD + CONTROLS   // 800
+        private const val FIELD_BOTTOM = PANEL + FIELD        // 650
 
         private const val BASE_FPS = 7.0
         private const val SWIPE_STEP = 24f
 
-        // Патруль в два раза крупнее обычной машины
         private const val POLICE_SCALE = 2f
         private const val POLICE_SPEED = 420f
         private const val POLICE_CENTER_Y = 165f
     }
 
     private enum class State { START, PLAYING, GAME_OVER }
+    private enum class Screen { NONE, SETTINGS, LEVELS }
 
     private data class Car(
-        var x: Int,
-        var y: Int,
-        var dirX: Int,
-        var dirY: Int,
+        var x: Int, var y: Int,
+        var dirX: Int, var dirY: Int,
         val color: Int,
-        var prevX: Int = x,
-        var prevY: Int = y,
-        var prevDirX: Int = dirX,
-        var prevDirY: Int = dirY
+        var prevX: Int = x, var prevY: Int = y,
+        var prevDirX: Int = dirX, var prevDirY: Int = dirY
     )
 
     private data class Entry(val name: String, val score: Int)
 
+    private data class Level(
+        val name: String, val tag: String,
+        val bg: Int, val grid: Int, val accent: Int, val wallBody: Int
+    )
+
+    private data class Btn(
+        val id: String, val r: RectF,
+        val label: String = "", val dx: Int = 0, val dy: Int = 0
+    )
+
     // --- Палитра ремзоны ---
-    private val bgFloor = Color.rgb(38, 41, 46)
-    private val gridLine = Color.rgb(48, 52, 58)
     private val panelBg = Color.rgb(26, 28, 32)
     private val panelBorder = Color.rgb(70, 75, 84)
     private val textWhite = Color.rgb(240, 242, 245)
     private val textYellow = Color.rgb(255, 204, 0)
     private val textRed = Color.rgb(235, 77, 75)
     private val textGray = Color.rgb(170, 176, 186)
+    private val surface = Color.rgb(52, 56, 64)
+    private val surfaceHi = Color.rgb(70, 76, 86)
 
     private val masterColor = Color.rgb(245, 195, 20)
     private val sirenBlue = Color.rgb(45, 140, 255)
@@ -71,23 +82,26 @@ class GameView(context: Context) : View(context) {
     private val headlight = Color.rgb(255, 250, 200)
     private val taillight = Color.rgb(220, 40, 40)
     private val wheelColor = Color.rgb(20, 22, 25)
-
-    private val liftPost = Color.rgb(225, 75, 45)
     private val liftArm = Color.rgb(130, 138, 150)
     private val liftPad = Color.rgb(25, 25, 28)
 
     private val clientColors = intArrayOf(
-        Color.rgb(220, 68, 55),
-        Color.rgb(52, 132, 224),
-        Color.rgb(232, 236, 241),
-        Color.rgb(46, 175, 102),
-        Color.rgb(155, 89, 182),
-        Color.rgb(230, 126, 34),
+        Color.rgb(220, 68, 55), Color.rgb(52, 132, 224), Color.rgb(232, 236, 241),
+        Color.rgb(46, 175, 102), Color.rgb(155, 89, 182), Color.rgb(230, 126, 34),
         Color.rgb(26, 188, 156)
+    )
+
+    private val levels = listOf(
+        Level("Гараж", "Свободная ремзона", Color.rgb(38, 41, 46), Color.rgb(48, 52, 58), Color.rgb(225, 75, 45), Color.rgb(58, 62, 70)),
+        Level("Мойка", "Тоннели с проёмами", Color.rgb(24, 42, 54), Color.rgb(34, 58, 72), Color.rgb(40, 190, 220), Color.rgb(30, 56, 70)),
+        Level("Парковка", "Столбы и разметка", Color.rgb(46, 42, 34), Color.rgb(62, 56, 44), Color.rgb(255, 190, 40), Color.rgb(66, 58, 42)),
+        Level("Склад", "Ящики и стеллажи", Color.rgb(44, 34, 28), Color.rgb(60, 46, 36), Color.rgb(235, 130, 50), Color.rgb(66, 48, 36)),
+        Level("Полигон", "Контур с воротами", Color.rgb(22, 24, 38), Color.rgb(34, 38, 60), Color.rgb(120, 110, 255), Color.rgb(34, 36, 58))
     )
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val arrowPath = Path()
     private val boldTypeface = Typeface.create("sans-serif", Typeface.BOLD)
     private val normalTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
 
@@ -95,16 +109,24 @@ class GameView(context: Context) : View(context) {
     private var highscore = prefs.getInt("highscore", 0)
     private val leaders = mutableListOf<Entry>()
 
-    // --- Состояние партии ---
+    private var levelIndex = prefs.getInt("level", 0).coerceIn(0, levels.size - 1)
+    private var walls = wallsFor(levelIndex)
+    private val levelWallCounts = IntArray(levels.size) { wallsFor(it).size }
+
+    private var wrap = prefs.getBoolean("wrap", false)
+    private var swipesEnabled = prefs.getBoolean("swipes", true)
+    private var smoothEnabled = prefs.getBoolean("smooth", true)
+
+    // --- Партия ---
     private val cars = mutableListOf<Car>()
     private val turnBuffer = ArrayDeque<Pair<Int, Int>>()
-    private var dirX = 1
-    private var dirY = 0
-    private var liftX = 0
-    private var liftY = 0
+    private var dirX = 1; private var dirY = 0
+    private var liftX = 0; private var liftY = 0
     private var score = 0
     private var colorIdx = 2
     private var state = State.START
+    private var screen = Screen.NONE
+    private var paused = false
 
     private var policeCenterX = WIDTH + 60f
     private var overAtMs = 0L
@@ -112,33 +134,46 @@ class GameView(context: Context) : View(context) {
     private var resultReady = false
     private var lastAddedName: String? = null
     private var lastAddedScore = -1
-
     private var stepAccumulator = 0.0
 
-    // --- Масштабирование холста под экран ---
-    private var scale = 1f
-    private var offX = 0f
-    private var offY = 0f
-
-    // --- Свайпы ---
-    private var hasAnchor = false
-    private var anchorX = 0f
-    private var anchorY = 0f
-
+    // --- Экран / ввод ---
+    private var scale = 1f; private var offX = 0f; private var offY = 0f
+    private var hasAnchor = false; private var anchorX = 0f; private var anchorY = 0f
+    private var controlTouch = false
+    private var pressedId: String? = null
     private var running = false
     private var lastFrameNanos = 0L
 
-    /** Вызывается один раз за проигрыш, когда патруль остановился по центру. */
     var onNameRequested: ((score: Int) -> Unit)? = null
+
+    // --- Кнопки нижней панели ---
+    private val buttons = listOf(
+        Btn("up", RectF(82f, 654f, 128f, 700f), dx = 0, dy = -1),
+        Btn("left", RectF(34f, 702f, 80f, 748f), dx = -1, dy = 0),
+        Btn("right", RectF(130f, 702f, 176f, 748f), dx = 1, dy = 0),
+        Btn("down", RectF(82f, 750f, 128f, 796f), dx = 0, dy = 1),
+        Btn("level", RectF(210f, 660f, 390f, 704f), "УРОВЕНЬ"),
+        Btn("settings", RectF(210f, 712f, 390f, 756f), "НАСТРОЙКИ"),
+        Btn("restart", RectF(210f, 764f, 390f, 796f), "ЗАНОВО"),
+        Btn("pause", RectF(420f, 660f, 566f, 724f), "ПАУЗА"),
+        Btn("swipe", RectF(420f, 732f, 566f, 796f), "СВАЙПЫ")
+    )
+
+    private val menuPanel = RectF(50f, 80f, 550f, 612f)
+    private val menuClose = RectF(90f, 548f, 510f, 596f)
+    private val settingsRows = listOf(
+        RectF(80f, 160f, 520f, 236f),
+        RectF(80f, 248f, 520f, 324f),
+        RectF(80f, 336f, 520f, 412f)
+    )
+    private val levelRows = List(5) { RectF(80f, 140f + it * 78f, 520f, 210f + it * 78f) }
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!running) return
-
             val dtMs = if (lastFrameNanos == 0L) 0.0
             else ((frameTimeNanos - lastFrameNanos) / 1_000_000.0).coerceAtMost(100.0)
             lastFrameNanos = frameTimeNanos
-
             update(dtMs)
             invalidate()
             Choreographer.getInstance().postFrameCallback(this)
@@ -152,8 +187,7 @@ class GameView(context: Context) : View(context) {
 
     fun resume() {
         if (!running) {
-            running = true
-            lastFrameNanos = 0L
+            running = true; lastFrameNanos = 0L
             Choreographer.getInstance().postFrameCallback(frameCallback)
         }
     }
@@ -165,18 +199,14 @@ class GameView(context: Context) : View(context) {
 
     fun lastName(): String = prefs.getString("lastName", "") ?: ""
 
-    /** Результат диалога ввода имени: сохраняет запись и открывает таблицу под патрулём. */
     fun submitName(raw: String) {
         val name = raw.trim().take(14).ifEmpty { "Аноним" }
         prefs.edit().putString("lastName", name).apply()
-
         leaders.add(Entry(name, score))
         leaders.sortByDescending { it.score }
         while (leaders.size > 8) leaders.removeAt(leaders.size - 1)
         saveLeaders()
-
-        lastAddedName = name
-        lastAddedScore = score
+        lastAddedName = name; lastAddedScore = score
         resultReady = true
     }
 
@@ -189,121 +219,130 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun resetGame() {
-        val sx = GRID / 2
-        val sy = GRID / 2
+        val sx = GRID / 2; val sy = GRID / 2
         cars.clear()
         cars.add(Car(sx, sy, 1, 0, masterColor))
         cars.add(Car(sx - 1, sy, 1, 0, clientColors[0]))
         cars.add(Car(sx - 2, sy, 1, 0, clientColors[1]))
-
         dirX = 1; dirY = 0
         turnBuffer.clear()
-        score = 0
-        colorIdx = 2
-        state = State.START
+        score = 0; colorIdx = 2
+        state = State.START; screen = Screen.NONE; paused = false
         policeCenterX = WIDTH + 60f
-        overAtMs = 0L
-        nameRequested = false
-        resultReady = false
-        lastAddedName = null
-        lastAddedScore = -1
-        stepAccumulator = 0.0
-        hasAnchor = false
+        overAtMs = 0L; nameRequested = false; resultReady = false
+        lastAddedName = null; lastAddedScore = -1
+        stepAccumulator = 0.0; hasAnchor = false
         spawnLift()
     }
 
+    private fun wallsFor(index: Int): Set<Int> {
+        val s = HashSet<Int>()
+        fun add(x: Int, y: Int) { if (x in 0 until GRID && y in 0 until GRID) s.add(y * GRID + x) }
+        when (index) {
+            1 -> for (x in 3..16) if (x !in 9..10) { add(x, 5); add(x, 14) }
+            2 -> {
+                for (y in 3..16) if (y !in 9..10) { add(4, y); add(15, y) }
+                for (x in 7..8) { add(x, 4); add(x, 5) }
+                for (x in 11..12) { add(x, 14); add(x, 15) }
+            }
+            3 -> {
+                for (cx in intArrayOf(3, 15)) for (cy in intArrayOf(3, 15))
+                    for (dx in 0..1) for (dy in 0..1) add(cx + dx, cy + dy)
+                for (x in 2..5) add(x, 9)
+                for (x in 14..17) add(x, 9)
+            }
+            4 -> {
+                for (x in 2..17) { if (x !in 9..10) { add(x, 2); add(x, 17) } }
+                for (y in 2..17) { if (y !in 9..10) { add(2, y); add(17, y) } }
+                add(6, 6); add(13, 6); add(6, 13); add(13, 13)
+            }
+        }
+        // Стартовая зона всегда свободна
+        for (y in 8..12) for (x in 7..12) s.remove(y * GRID + x)
+        return s
+    }
+
     private fun spawnLift() {
-        val occupied = HashSet<Int>()
+        val occupied = HashSet<Int>(walls)
         for (car in cars) occupied.add(car.y * GRID + car.x)
         val free = ArrayList<Pair<Int, Int>>()
         for (y in 0 until GRID) for (x in 0 until GRID) {
             if (!occupied.contains(y * GRID + x)) free.add(x to y)
         }
         if (free.isEmpty()) { liftX = -1; liftY = -1 }
-        else {
-            val p = free[Random.nextInt(free.size)]
-            liftX = p.first; liftY = p.second
-        }
+        else { val p = free[Random.nextInt(free.size)]; liftX = p.first; liftY = p.second }
     }
 
     private fun currentFps(): Double = BASE_FPS + (score / 5) * 1.5
 
     private fun update(dtMs: Double) {
-        when (state) {
-            State.PLAYING -> {
-                stepAccumulator += dtMs
-                val interval = 1000.0 / currentFps()
-                var guard = 0
-                while (stepAccumulator >= interval && state == State.PLAYING && guard < 5) {
-                    stepGame()
-                    stepAccumulator -= interval
-                    guard++
-                }
+        if (state == State.PLAYING && screen == Screen.NONE && !paused) {
+            stepAccumulator += dtMs
+            val interval = 1000.0 / currentFps()
+            var guard = 0
+            while (stepAccumulator >= interval && state == State.PLAYING && guard < 5) {
+                stepGame(); stepAccumulator -= interval; guard++
             }
-
-            State.GAME_OVER -> {
-                val target = WIDTH / 2f
-                if (policeCenterX > target) {
-                    policeCenterX = max(target, policeCenterX - POLICE_SPEED * dtMs.toFloat() / 1000f)
-                }
-                // Текст и таблица появляются только после полной остановки патруля
-                if (policeCenterX <= target + 0.5f && !nameRequested) {
-                    nameRequested = true
-                    val cb = onNameRequested
-                    if (cb != null) cb(score) else submitName("")
-                }
+        }
+        if (state == State.GAME_OVER) {
+            val target = WIDTH / 2f
+            if (policeCenterX > target) {
+                policeCenterX = max(target, policeCenterX - POLICE_SPEED * dtMs.toFloat() / 1000f)
             }
-
-            State.START -> Unit
+            if (policeCenterX <= target + 0.5f && !nameRequested) {
+                nameRequested = true
+                val cb = onNameRequested
+                if (cb != null) cb(score) else submitName("")
+            }
         }
     }
 
     private fun stepGame() {
         if (turnBuffer.isNotEmpty()) {
-            val d = turnBuffer.removeFirst()
-            dirX = d.first; dirY = d.second
+            val d = turnBuffer.removeFirst(); dirX = d.first; dirY = d.second
         }
-
-        // Запоминаем кадр «до шага» для плавной интерполяции
         for (car in cars) {
             car.prevX = car.x; car.prevY = car.y
             car.prevDirX = car.dirX; car.prevDirY = car.dirY
         }
 
         val head = cars[0]
-        val nx = head.x + dirX
-        val ny = head.y + dirY
-        val outOfBounds = nx < 0 || nx >= GRID || ny < 0 || ny >= GRID
-        val willCollect = nx == liftX && ny == liftY
+        var nx = head.x + dirX; var ny = head.y + dirY
+        if (wrap) { nx = (nx + GRID) % GRID; ny = (ny + GRID) % GRID }
+        val outOfBounds = !wrap && (nx < 0 || nx >= GRID || ny < 0 || ny >= GRID)
+        val hitWall = !outOfBounds && walls.contains(ny * GRID + nx)
+        val willCollect = !outOfBounds && !hitWall && nx == liftX && ny == liftY
 
         val checkCount = if (willCollect) cars.size else cars.size - 1
         var hitQueue = false
-        for (i in 0 until checkCount) {
-            if (cars[i].x == nx && cars[i].y == ny) { hitQueue = true; break }
+        if (!outOfBounds && !hitWall) {
+            for (i in 0 until checkCount) {
+                if (cars[i].x == nx && cars[i].y == ny) { hitQueue = true; break }
+            }
         }
-        if (outOfBounds || hitQueue) { gameOver(); return }
+        if (outOfBounds || hitWall || hitQueue) { gameOver(); return }
 
-        head.x = nx; head.y = ny
-        head.dirX = dirX; head.dirY = dirY
+        head.x = nx; head.y = ny; head.dirX = dirX; head.dirY = dirY
         for (i in 1 until cars.size) {
-            cars[i].x = cars[i - 1].prevX
-            cars[i].y = cars[i - 1].prevY
-            cars[i].dirX = cars[i - 1].prevDirX
-            cars[i].dirY = cars[i - 1].prevDirY
+            cars[i].x = cars[i - 1].prevX; cars[i].y = cars[i - 1].prevY
+            cars[i].dirX = cars[i - 1].prevDirX; cars[i].dirY = cars[i - 1].prevDirY
         }
 
         if (willCollect) {
             val tail = cars.last()
-            val newColor = clientColors[colorIdx % clientColors.size]
-            colorIdx++
+            val newColor = clientColors[colorIdx % clientColors.size]; colorIdx++
             cars.add(Car(tail.prevX, tail.prevY, tail.prevDirX, tail.prevDirY, newColor))
-
             score++
-            if (score > highscore) {
-                highscore = score
-                prefs.edit().putInt("highscore", highscore).apply()
+            if (score > highscore) { highscore = score; prefs.edit().putInt("highscore", highscore).apply() }
+            if (cars.size + walls.size < GRID * GRID) spawnLift()
+        }
+
+        // При проезде сквозь край не тянем спрайт через всё поле
+        for (car in cars) {
+            if (abs(car.x - car.prevX) > 1 || abs(car.y - car.prevY) > 1) {
+                car.prevX = car.x; car.prevY = car.y
+                car.prevDirX = car.dirX; car.prevDirY = car.dirY
             }
-            if (cars.size < GRID * GRID) spawnLift()
         }
     }
 
@@ -312,19 +351,42 @@ class GameView(context: Context) : View(context) {
         policeCenterX = WIDTH + 60f
         overAtMs = System.currentTimeMillis()
         hasAnchor = false
-        if (score > highscore) {
-            highscore = score
-            prefs.edit().putInt("highscore", highscore).apply()
-        }
+        if (score > highscore) { highscore = score; prefs.edit().putInt("highscore", highscore).apply() }
     }
 
     private fun queueTurn(dx: Int, dy: Int) {
         val last = turnBuffer.lastOrNull()
-        val lastX = last?.first ?: dirX
-        val lastY = last?.second ?: dirY
+        val lastX = last?.first ?: dirX; val lastY = last?.second ?: dirY
         if (dx == -lastX && dy == -lastY) return
         if (dx == lastX && dy == lastY) return
         if (turnBuffer.size < 2) turnBuffer.addLast(dx to dy)
+    }
+
+    private fun steer(dx: Int, dy: Int) {
+        if (state == State.START) state = State.PLAYING
+        if (state == State.PLAYING && screen == Screen.NONE && !paused) queueTurn(dx, dy)
+    }
+
+    private fun selectLevel(i: Int) {
+        levelIndex = i.coerceIn(0, levels.size - 1)
+        prefs.edit().putInt("level", levelIndex).apply()
+        walls = wallsFor(levelIndex)
+        resetGame()
+        screen = Screen.NONE
+    }
+
+    private fun buttonAt(x: Float, y: Float): Btn? = buttons.firstOrNull { it.r.contains(x, y) }
+
+    private fun pressButton(b: Btn) {
+        pressedId = b.id
+        when (b.id) {
+            "up", "down", "left", "right" -> steer(b.dx, b.dy)
+            "level" -> if (state != State.GAME_OVER) screen = Screen.LEVELS
+            "settings" -> if (state != State.GAME_OVER) screen = Screen.SETTINGS
+            "restart" -> { resetGame(); state = State.PLAYING }
+            "pause" -> if (state == State.PLAYING && screen == Screen.NONE) paused = !paused
+            "swipe" -> { swipesEnabled = !swipesEnabled; prefs.edit().putBoolean("swipes", swipesEnabled).apply() }
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -333,22 +395,33 @@ class GameView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (screen != Screen.NONE) { handleMenuTouch(lx, ly); return true }
+                if (ly >= FIELD_BOTTOM) {
+                    controlTouch = true
+                    buttonAt(lx, ly)?.let { pressButton(it) }
+                    return true
+                }
                 when (state) {
                     State.START -> state = State.PLAYING
-                    State.GAME_OVER -> {
-                        if (resultReady && System.currentTimeMillis() - overAtMs > 600) {
-                            resetGame(); state = State.PLAYING
-                        }
+                    State.GAME_OVER -> if (resultReady && System.currentTimeMillis() - overAtMs > 600) { resetGame(); state = State.PLAYING }
+                    State.PLAYING -> {
+                        if (paused) paused = false
+                        else if (swipesEnabled) { hasAnchor = true; anchorX = lx; anchorY = ly }
                     }
-                    State.PLAYING -> { hasAnchor = true; anchorX = lx; anchorY = ly }
                 }
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (state == State.PLAYING && hasAnchor) {
-                    val dx = lx - anchorX
-                    val dy = ly - anchorY
+                if (controlTouch) {
+                    val b = buttonAt(lx, ly)
+                    if (b != null && b.id != pressedId && b.dx != 0 || b != null && b.id != pressedId && b.dy != 0) {
+                        steer(b.dx, b.dy); pressedId = b.id
+                    }
+                    return true
+                }
+                if (state == State.PLAYING && hasAnchor && swipesEnabled && !paused && screen == Screen.NONE) {
+                    val dx = lx - anchorX; val dy = ly - anchorY
                     if (max(abs(dx), abs(dy)) >= SWIPE_STEP) {
                         if (abs(dx) >= abs(dy)) queueTurn(if (dx > 0) 1 else -1, 0)
                         else queueTurn(0, if (dy > 0) 1 else -1)
@@ -358,10 +431,23 @@ class GameView(context: Context) : View(context) {
                 return true
             }
 
-            MotionEvent.ACTION_UP -> { hasAnchor = false; performClick(); return true }
-            MotionEvent.ACTION_CANCEL -> { hasAnchor = false; return true }
+            MotionEvent.ACTION_UP -> { controlTouch = false; pressedId = null; hasAnchor = false; performClick(); return true }
+            MotionEvent.ACTION_CANCEL -> { controlTouch = false; pressedId = null; hasAnchor = false; return true }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun handleMenuTouch(x: Float, y: Float) {
+        if (menuClose.contains(x, y)) { screen = Screen.NONE; return }
+        if (screen == Screen.SETTINGS) {
+            when {
+                settingsRows[0].contains(x, y) -> { wrap = !wrap; prefs.edit().putBoolean("wrap", wrap).apply() }
+                settingsRows[1].contains(x, y) -> { swipesEnabled = !swipesEnabled; prefs.edit().putBoolean("swipes", swipesEnabled).apply() }
+                settingsRows[2].contains(x, y) -> { smoothEnabled = !smoothEnabled; prefs.edit().putBoolean("smooth", smoothEnabled).apply() }
+            }
+        } else if (screen == Screen.LEVELS) {
+            for (i in levelRows.indices) if (levelRows[i].contains(x, y)) { selectLevel(i); return }
+        }
     }
 
     override fun performClick(): Boolean { super.performClick(); return true }
@@ -370,62 +456,71 @@ class GameView(context: Context) : View(context) {
         super.onDraw(canvas)
         canvas.drawColor(Color.BLACK)
         val save = canvas.save()
-        canvas.translate(offX, offY)
-        canvas.scale(scale, scale)
+        canvas.translate(offX, offY); canvas.scale(scale, scale)
         drawGame(canvas)
         canvas.restoreToCount(save)
     }
 
     private fun drawGame(canvas: Canvas) {
-        drawGridFloor(canvas)
-        drawTopPanel(canvas)
-        if (state != State.START) drawLift(canvas, liftX, liftY)
+        val lv = levels[levelIndex]
+        drawGridFloor(canvas, lv)
+        drawWalls(canvas, lv)
+        if (state != State.START) drawLift(canvas, lv)
 
-        // Плавная интерполяция между клетками: рендер идёт на 60 fps, логика — по шагам
-        val t = if (state == State.PLAYING) {
+        val t = if (state == State.PLAYING && smoothEnabled) {
             (stepAccumulator / (1000.0 / currentFps())).toFloat().coerceIn(0f, 1f)
         } else 1f
-
         for (i in cars.indices.reversed()) drawCar(canvas, cars[i], i == 0, t)
 
-        when (state) {
-            State.START -> drawOverlay(
-                canvas, "АВТОСЕРВИС: СМЕНА",
-                "Тап по экрану, чтобы выехать",
-                "Управление: свайпы", textYellow
-            )
-            State.GAME_OVER -> {
-                // Патруль едет ПОВЕРХ поля, без затемнения всего экрана
-                drawPolice(canvas)
-                if (resultReady) drawResultPanel(canvas)
-            }
-            State.PLAYING -> Unit
+        if (state == State.GAME_OVER) {
+            drawPolice(canvas)
+            if (resultReady) drawResultPanel(canvas)
+        }
+        if (state == State.START) {
+            drawOverlay(canvas, "АВТОСЕРВИС: СМЕНА", "Тап по полю или кнопка направления", "Свайпы и кнопки внизу · ${lv.name}", textYellow)
+        }
+        if (paused && screen == Screen.NONE && state == State.PLAYING) {
+            fillRect(canvas, 0f, PANEL, WIDTH, FIELD_BOTTOM, Color.argb(130, 10, 12, 16))
+            text(canvas, "ПАУЗА", WIDTH / 2f, 320f, 40f, textWhite, Paint.Align.CENTER, true)
+            text(canvas, "Тап по полю или «Продолжить»", WIDTH / 2f, 356f, 20f, textGray, Paint.Align.CENTER, false)
+        }
+
+        drawTopPanel(canvas, lv)
+        if (screen != Screen.NONE) drawMenu(canvas, lv)
+        drawControls(canvas, lv)
+    }
+
+    private fun drawGridFloor(canvas: Canvas, lv: Level) {
+        fillRect(canvas, 0f, 0f, WIDTH, HEIGHT, lv.bg)
+        for (x in 0..GRID) line(canvas, x * CELL, PANEL, x * CELL, FIELD_BOTTOM, lv.grid, 1f)
+        for (y in 0..GRID) line(canvas, 0f, y * CELL + PANEL, WIDTH, y * CELL + PANEL, lv.grid, 1f)
+    }
+
+    private fun drawWalls(canvas: Canvas, lv: Level) {
+        for (key in walls) {
+            val x = key % GRID; val y = key / GRID
+            val px = x * CELL; val py = y * CELL + PANEL
+            roundRect(canvas, px + 2f, py + 2f, px + CELL - 2f, py + CELL - 2f, 5f, lv.wallBody)
+            strokeRect(canvas, px + 2f, py + 2f, px + CELL - 2f, py + CELL - 2f, lv.accent, 2f)
+            line(canvas, px + 7f, py + CELL - 7f, px + CELL - 7f, py + 7f, Color.argb(120, 255, 255, 255), 2f)
         }
     }
 
-    private fun drawGridFloor(canvas: Canvas) {
-        fillRect(canvas, 0f, 0f, WIDTH, HEIGHT, bgFloor)
-        for (x in 0..GRID) line(canvas, x * CELL, PANEL, x * CELL, HEIGHT, gridLine, 1f)
-        for (y in 0..GRID) line(canvas, 0f, y * CELL + PANEL, WIDTH, y * CELL + PANEL, gridLine, 1f)
-    }
-
-    private fun drawTopPanel(canvas: Canvas) {
+    private fun drawTopPanel(canvas: Canvas, lv: Level) {
         fillRect(canvas, 0f, 0f, WIDTH, PANEL, panelBg)
         line(canvas, 0f, PANEL - 1f, WIDTH, PANEL - 1f, panelBorder, 2f)
         val speedLevel = 1 + score / 5
         text(canvas, "Подъёмники: $score", 16f, 33f, 22f, textYellow, Paint.Align.LEFT, true)
-        text(canvas, "Скорость: x$speedLevel", WIDTH / 2f, 33f, 22f, textGray, Paint.Align.CENTER, true)
+        text(canvas, "x$speedLevel", WIDTH / 2f, 33f, 22f, lv.accent, Paint.Align.CENTER, true)
         text(canvas, "Рекорд: $highscore", WIDTH - 16f, 33f, 22f, textWhite, Paint.Align.RIGHT, true)
     }
 
-    private fun drawLift(canvas: Canvas, gx: Int, gy: Int) {
-        if (gx < 0 || gy < 0) return
-        val px = gx * CELL
-        val py = gy * CELL + PANEL
-
+    private fun drawLift(canvas: Canvas, lv: Level) {
+        if (liftX < 0 || liftY < 0) return
+        val px = liftX * CELL; val py = liftY * CELL + PANEL
         val pulse = (sin(System.currentTimeMillis() / 320.0) * 0.5 + 0.5).toFloat()
-        circle(canvas, px + CELL / 2f, py + CELL / 2f, 13f + pulse * 3f, Color.argb(36, 225, 75, 45))
-
+        val a = lv.accent
+        circle(canvas, px + CELL / 2f, py + CELL / 2f, 13f + pulse * 3f, Color.argb(40, Color.red(a), Color.green(a), Color.blue(a)))
         strokeRect(canvas, px + 3f, py + 3f, px + CELL - 3f, py + CELL - 3f, Color.rgb(65, 68, 72), 1f)
         line(canvas, px + 6f, py + CELL / 2f, px + CELL - 6f, py + CELL / 2f, liftArm, 2f)
         val arms = listOf(
@@ -434,25 +529,21 @@ class GameView(context: Context) : View(context) {
             floatArrayOf(px + 23f, py + 12f, px + 18f, py + 7f),
             floatArrayOf(px + 23f, py + 18f, px + 18f, py + 23f)
         )
-        for (a in arms) {
-            line(canvas, a[0], a[1], a[2], a[3], liftArm, 2f)
-            circle(canvas, a[2], a[3], 2f, liftPad)
+        for (arm in arms) {
+            line(canvas, arm[0], arm[1], arm[2], arm[3], liftArm, 2f)
+            circle(canvas, arm[2], arm[3], 2f, liftPad)
         }
-        roundRect(canvas, px + 4f, py + 8f, px + 8f, py + 22f, 1f, liftPost)
-        roundRect(canvas, px + 22f, py + 8f, px + 26f, py + 22f, 1f, liftPost)
+        roundRect(canvas, px + 4f, py + 8f, px + 8f, py + 22f, 1f, a)
+        roundRect(canvas, px + 22f, py + 8f, px + 26f, py + 22f, 1f, a)
     }
 
     private fun drawCar(canvas: Canvas, car: Car, isMaster: Boolean, t: Float) {
         val rx = lerp(car.prevX.toFloat(), car.x.toFloat(), t) * CELL + CELL / 2f
         val ry = lerp(car.prevY.toFloat(), car.y.toFloat(), t) * CELL + PANEL + CELL / 2f
-        val angle = angleLerp(
-            angleFor(car.prevDirX, car.prevDirY),
-            angleFor(car.dirX, car.dirY),
-            smooth(t)
-        )
+        val angle = if (smoothEnabled) angleLerp(angleFor(car.prevDirX, car.prevDirY), angleFor(car.dirX, car.dirY), smooth(t))
+        else angleFor(car.dirX, car.dirY)
         val save = canvas.save()
-        canvas.translate(rx, ry)
-        canvas.rotate(angle)
+        canvas.translate(rx, ry); canvas.rotate(angle)
         drawCarShape(canvas, car.color, isMaster)
         canvas.restoreToCount(save)
     }
@@ -462,16 +553,13 @@ class GameView(context: Context) : View(context) {
         roundRect(canvas, 8f, -9f, 11f, -3f, 1f, wheelColor)
         roundRect(canvas, -11f, 3f, -8f, 9f, 1f, wheelColor)
         roundRect(canvas, 8f, 3f, 11f, 9f, 1f, wheelColor)
-
         roundRect(canvas, -9f, -12f, 9f, 12f, 5f, bodyColor)
         roundRect(canvas, -7f, -7f, 7f, -2f, 2f, windshield)
         roundRect(canvas, -6f, 4f, 6f, 7f, 1f, windshield)
-
         fillRect(canvas, -7f, -12f, -4f, -10f, headlight)
         fillRect(canvas, 4f, -12f, 7f, -10f, headlight)
         fillRect(canvas, -7f, 10f, -4f, 12f, taillight)
         fillRect(canvas, 4f, 10f, 7f, 12f, taillight)
-
         if (isMaster) {
             roundRect(canvas, -4f, -1f, 0f, 2f, 1f, sirenBlue)
             roundRect(canvas, 0f, -1f, 4f, 2f, 1f, textRed)
@@ -480,35 +568,22 @@ class GameView(context: Context) : View(context) {
 
     private fun drawPolice(canvas: Canvas) {
         val sirenOn = (System.currentTimeMillis() / 150L) % 2L == 0L
-
-        // Тень под крупным патрулём
-        paint.style = Paint.Style.FILL
-        paint.color = Color.argb(110, 0, 0, 0)
-        canvas.drawOval(
-            policeCenterX - 42f, POLICE_CENTER_Y + 26f,
-            policeCenterX + 42f, POLICE_CENTER_Y + 40f, paint
-        )
-
+        paint.style = Paint.Style.FILL; paint.color = Color.argb(110, 0, 0, 0)
+        canvas.drawOval(policeCenterX - 42f, POLICE_CENTER_Y + 26f, policeCenterX + 42f, POLICE_CENTER_Y + 40f, paint)
         val save = canvas.save()
-        canvas.translate(policeCenterX, POLICE_CENTER_Y)
-        canvas.rotate(-90f)
-        canvas.scale(POLICE_SCALE, POLICE_SCALE)
-
+        canvas.translate(policeCenterX, POLICE_CENTER_Y); canvas.rotate(-90f); canvas.scale(POLICE_SCALE, POLICE_SCALE)
         roundRect(canvas, -11f, -9f, -8f, -3f, 1f, wheelColor)
         roundRect(canvas, 8f, -9f, 11f, -3f, 1f, wheelColor)
         roundRect(canvas, -11f, 3f, -8f, 9f, 1f, wheelColor)
         roundRect(canvas, 8f, 3f, 11f, 9f, 1f, wheelColor)
-
         roundRect(canvas, -9f, -12f, 9f, 12f, 5f, Color.rgb(240, 240, 245))
         fillRect(canvas, -9f, -3f, 9f, 3f, sirenBlue)
         roundRect(canvas, -7f, -8f, 7f, -3f, 2f, windshield)
         roundRect(canvas, -6f, 4f, 6f, 8f, 1f, windshield)
-
         fillRect(canvas, -7f, -12f, -4f, -10f, headlight)
         fillRect(canvas, 4f, -12f, 7f, -10f, headlight)
         fillRect(canvas, -7f, 10f, -4f, 12f, taillight)
         fillRect(canvas, 4f, 10f, 7f, 12f, taillight)
-
         if (sirenOn) {
             circle(canvas, -4f, -1f, 8f, Color.argb(110, 45, 140, 255))
             circle(canvas, 4f, -1f, 8f, Color.argb(110, 235, 77, 75))
@@ -521,44 +596,126 @@ class GameView(context: Context) : View(context) {
         canvas.restoreToCount(save)
     }
 
-    /** Блок с результатом и таблицей лидеров — строго ПОД остановившимся патрулём. */
     private fun drawResultPanel(canvas: Canvas) {
         roundRect(canvas, 36f, 208f, WIDTH - 36f, 516f, 14f, Color.argb(214, 16, 18, 22))
         line(canvas, 52f, 214f, WIDTH - 52f, 214f, Color.argb(160, 45, 140, 255), 2f)
-
         val cx = WIDTH / 2f
         text(canvas, "ОСТАНОВЛЕН ГАИ!", cx, 244f, 30f, textRed, Paint.Align.CENTER, true)
         text(canvas, "Ваш счёт: $score   |   Рекорд: $highscore", cx, 272f, 20f, textWhite, Paint.Align.CENTER, false)
         line(canvas, 60f, 286f, WIDTH - 60f, 286f, panelBorder, 1f)
         text(canvas, "ТАБЛИЦА ЛИДЕРОВ", cx, 308f, 16f, textGray, Paint.Align.CENTER, true)
-
         val rows = min(5, leaders.size)
         for (i in 0 until rows) {
-            val e = leaders[i]
-            val y = 334f + i * 26f
+            val e = leaders[i]; val y = 334f + i * 26f
             val isMine = e.name == lastAddedName && e.score == lastAddedScore
-            val nameColor = if (isMine) textYellow else textWhite
+            val c = if (isMine) textYellow else textWhite
             text(canvas, "${i + 1}", 64f, y, 18f, textGray, Paint.Align.LEFT, true)
-            text(canvas, e.name, 96f, y, 18f, nameColor, Paint.Align.LEFT, isMine)
-            text(canvas, e.score.toString(), WIDTH - 64f, y, 18f, nameColor, Paint.Align.RIGHT, true)
+            text(canvas, e.name, 96f, y, 18f, c, Paint.Align.LEFT, isMine)
+            text(canvas, e.score.toString(), WIDTH - 64f, y, 18f, c, Paint.Align.RIGHT, true)
         }
-        if (rows == 0) {
-            text(canvas, "Пока пусто — вы первый!", cx, 340f, 18f, textGray, Paint.Align.CENTER, false)
-        }
-
-        text(canvas, "Тап по экрану — новая смена", cx, 498f, 19f, textGray, Paint.Align.CENTER, false)
+        if (rows == 0) text(canvas, "Пока пусто — вы первый!", cx, 340f, 18f, textGray, Paint.Align.CENTER, false)
+        text(canvas, "Тап по полю или «Заново» — новая смена", cx, 498f, 18f, textGray, Paint.Align.CENTER, false)
     }
 
     private fun drawOverlay(canvas: Canvas, title: String, subtitle: String, extra: String, titleColor: Int) {
-        fillRect(canvas, 0f, PANEL, WIDTH, HEIGHT, Color.argb(195, 18, 20, 24))
-        val cx = WIDTH / 2f
-        val cy = PANEL + (HEIGHT - PANEL) / 2f
+        fillRect(canvas, 0f, PANEL, WIDTH, FIELD_BOTTOM, Color.argb(195, 18, 20, 24))
+        val cx = WIDTH / 2f; val cy = PANEL + FIELD / 2f
         text(canvas, title, cx, cy - 30f, 34f, titleColor, Paint.Align.CENTER, true)
         text(canvas, subtitle, cx, cy + 8f, 22f, textWhite, Paint.Align.CENTER, false)
         text(canvas, extra, cx, cy + 46f, 20f, textGray, Paint.Align.CENTER, false)
     }
 
-    // --- Математика плавности ---
+    private fun drawControls(canvas: Canvas, lv: Level) {
+        fillRect(canvas, 0f, FIELD_BOTTOM, WIDTH, HEIGHT, panelBg)
+        line(canvas, 0f, FIELD_BOTTOM, WIDTH, FIELD_BOTTOM, panelBorder, 2f)
+        for (b in buttons) {
+            val enabled = when (b.id) {
+                "up", "down", "left", "right" -> (state == State.START || state == State.PLAYING) && screen == Screen.NONE && !paused
+                "level", "settings" -> state != State.GAME_OVER && screen == Screen.NONE
+                "pause" -> state == State.PLAYING && screen == Screen.NONE
+                "restart" -> screen == Screen.NONE
+                "swipe" -> screen == Screen.NONE
+                else -> false
+            }
+            val pressed = pressedId == b.id
+            val fill = if (pressed) Color.argb(90, Color.red(lv.accent), Color.green(lv.accent), Color.blue(lv.accent)) else surface
+            val border = if (enabled) lv.accent else panelBorder
+            roundRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, 10f, if (enabled) fill else Color.rgb(40, 43, 49))
+            strokeRect(canvas, b.r.left, b.r.top, b.r.right, b.r.bottom, border, if (pressed) 3f else 2f)
+            val cx = b.r.centerX(); val cy = b.r.centerY()
+            val fg = if (enabled) textWhite else Color.rgb(110, 116, 126)
+            if (b.dx != 0 || b.dy != 0) drawArrow(canvas, cx, cy, b.dx, b.dy, fg)
+            else {
+                val label = when (b.id) {
+                    "pause" -> if (paused) "ПРОДОЛЖИТЬ" else "ПАУЗА"
+                    "swipe" -> if (swipesEnabled) "СВАЙПЫ: ВКЛ" else "СВАЙПЫ: ВЫКЛ"
+                    "level" -> "УРОВЕНЬ: ${lv.name}"
+                    else -> b.label
+                }
+                val size = if (b.id == "level" || b.id == "swipe") 14f else 16f
+                text(canvas, label, cx, cy + 6f, size, fg, Paint.Align.CENTER, true)
+            }
+        }
+        text(canvas, if (wrap) "Края: проезд" else "Края: стена", 493f, 652f, 12f, textGray, Paint.Align.CENTER, false)
+    }
+
+    private fun drawMenu(canvas: Canvas, lv: Level) {
+        fillRect(canvas, 0f, PANEL, WIDTH, FIELD_BOTTOM, Color.argb(200, 10, 12, 16))
+        roundRect(canvas, menuPanel.left, menuPanel.top, menuPanel.right, menuPanel.bottom, 16f, Color.rgb(24, 27, 33))
+        strokeRect(canvas, menuPanel.left, menuPanel.top, menuPanel.right, menuPanel.bottom, lv.accent, 2f)
+        val cx = WIDTH / 2f
+        if (screen == Screen.SETTINGS) {
+            text(canvas, "НАСТРОЙКИ", cx, 122f, 30f, textWhite, Paint.Align.CENTER, true)
+            drawToggleRow(canvas, settingsRows[0], "Проезд сквозь края", "Колонна появляется с противоположной стороны", wrap, lv.accent)
+            drawToggleRow(canvas, settingsRows[1], "Управление свайпами", "Кнопки внизу работают всегда", swipesEnabled, lv.accent)
+            drawToggleRow(canvas, settingsRows[2], "Плавное движение", "Интерполяция между клетками", smoothEnabled, lv.accent)
+            text(canvas, "Настройки применяются сразу и сохраняются на устройстве.", cx, 470f, 16f, textGray, Paint.Align.CENTER, false)
+        } else {
+            text(canvas, "ВЫБОР УРОВНЯ", cx, 122f, 30f, textWhite, Paint.Align.CENTER, true)
+            for (i in levels.indices) {
+                val r = levelRows[i]; val l = levels[i]; val sel = i == levelIndex
+                roundRect(canvas, r.left, r.top, r.right, r.bottom, 12f, if (sel) Color.rgb(36, 40, 48) else Color.rgb(30, 33, 40))
+                strokeRect(canvas, r.left, r.top, r.right, r.bottom, if (sel) l.accent else panelBorder, if (sel) 3f else 1f)
+                fillRect(canvas, r.left + 12f, r.top + 12f, r.left + 20f, r.bottom - 12f, l.accent)
+                text(canvas, l.name, r.left + 34f, r.top + 30f, 20f, textWhite, Paint.Align.LEFT, true)
+                text(canvas, l.tag, r.left + 34f, r.top + 54f, 14f, textGray, Paint.Align.LEFT, false)
+                text(canvas, "Стены: ${levelWallCounts[i]}", r.right - 44f, r.top + 30f, 14f, textGray, Paint.Align.RIGHT, false)
+                if (sel) drawCheck(canvas, r.right - 24f, r.centerY(), l.accent)
+            }
+            text(canvas, "Смена уровня начинает новую смену.", cx, 536f, 15f, textGray, Paint.Align.CENTER, false)
+        }
+        roundRect(canvas, menuClose.left, menuClose.top, menuClose.right, menuClose.bottom, 12f, lv.accent)
+        text(canvas, "ЗАКРЫТЬ", menuClose.centerX(), menuClose.centerY() + 6f, 18f, Color.rgb(16, 18, 22), Paint.Align.CENTER, true)
+    }
+
+    private fun drawToggleRow(canvas: Canvas, r: RectF, title: String, sub: String, on: Boolean, accent: Int) {
+        roundRect(canvas, r.left, r.top, r.right, r.bottom, 12f, Color.rgb(30, 33, 40))
+        strokeRect(canvas, r.left, r.top, r.right, r.bottom, panelBorder, 1f)
+        text(canvas, title, r.left + 18f, r.top + 32f, 19f, textWhite, Paint.Align.LEFT, true)
+        text(canvas, sub, r.left + 18f, r.top + 56f, 13f, textGray, Paint.Align.LEFT, false)
+        val pill = RectF(r.right - 92f, r.centerY() - 15f, r.right - 22f, r.centerY() + 15f)
+        roundRect(canvas, pill.left, pill.top, pill.right, pill.bottom, 15f, if (on) accent else Color.rgb(60, 64, 72))
+        circle(canvas, if (on) pill.right - 15f else pill.left + 15f, pill.centerY(), 11f, Color.rgb(240, 242, 245))
+    }
+
+    private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, dx: Int, dy: Int, color: Int) {
+        arrowPath.reset()
+        when {
+            dy == -1 -> { arrowPath.moveTo(cx, cy - 9f); arrowPath.lineTo(cx - 8f, cy + 6f); arrowPath.lineTo(cx + 8f, cy + 6f) }
+            dy == 1 -> { arrowPath.moveTo(cx, cy + 9f); arrowPath.lineTo(cx - 8f, cy - 6f); arrowPath.lineTo(cx + 8f, cy - 6f) }
+            dx == -1 -> { arrowPath.moveTo(cx - 9f, cy); arrowPath.lineTo(cx + 6f, cy - 8f); arrowPath.lineTo(cx + 6f, cy + 8f) }
+            else -> { arrowPath.moveTo(cx + 9f, cy); arrowPath.lineTo(cx - 6f, cy - 8f); arrowPath.lineTo(cx - 6f, cy + 8f) }
+        }
+        arrowPath.close()
+        paint.style = Paint.Style.FILL; paint.color = color
+        canvas.drawPath(arrowPath, paint)
+    }
+
+    private fun drawCheck(canvas: Canvas, cx: Float, cy: Float, color: Int) {
+        line(canvas, cx - 7f, cy, cx - 2f, cy + 6f, color, 3f)
+        line(canvas, cx - 2f, cy + 6f, cx + 8f, cy - 6f, color, 3f)
+    }
+
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
     private fun smooth(t: Float) = t * t * (3f - 2f * t)
     private fun angleLerp(a: Float, b: Float, t: Float): Float {
@@ -567,13 +724,9 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun angleFor(dx: Int, dy: Int): Float = when {
-        dy == -1 -> 0f
-        dy == 1 -> 180f
-        dx == -1 -> -90f
-        else -> 90f
+        dy == -1 -> 0f; dy == 1 -> 180f; dx == -1 -> -90f; else -> 90f
     }
 
-    // --- Таблица лидеров: хранение ---
     private fun loadLeaders() {
         leaders.clear()
         try {
@@ -584,9 +737,7 @@ class GameView(context: Context) : View(context) {
             }
             leaders.sortByDescending { it.score }
             while (leaders.size > 8) leaders.removeAt(leaders.size - 1)
-        } catch (_: Exception) {
-            leaders.clear()
-        }
+        } catch (_: Exception) { leaders.clear() }
     }
 
     private fun saveLeaders() {
@@ -595,32 +746,26 @@ class GameView(context: Context) : View(context) {
         prefs.edit().putString("leaders", arr.toString()).apply()
     }
 
-    // --- Примитивы ---
     private fun fillRect(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int) {
-        paint.style = Paint.Style.FILL; paint.color = color
-        canvas.drawRect(l, t, r, b, paint)
+        paint.style = Paint.Style.FILL; paint.color = color; canvas.drawRect(l, t, r, b, paint)
     }
 
     private fun strokeRect(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int, width: Float) {
         paint.style = Paint.Style.STROKE; paint.strokeWidth = width; paint.color = color
-        canvas.drawRect(l, t, r, b, paint)
-        paint.style = Paint.Style.FILL
+        canvas.drawRect(l, t, r, b, paint); paint.style = Paint.Style.FILL
     }
 
     private fun roundRect(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, radius: Float, color: Int) {
-        paint.style = Paint.Style.FILL; paint.color = color
-        canvas.drawRoundRect(l, t, r, b, radius, radius, paint)
+        paint.style = Paint.Style.FILL; paint.color = color; canvas.drawRoundRect(l, t, r, b, radius, radius, paint)
     }
 
     private fun line(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int, width: Float) {
         paint.style = Paint.Style.STROKE; paint.strokeWidth = width; paint.color = color
-        canvas.drawLine(x1, y1, x2, y2, paint)
-        paint.style = Paint.Style.FILL
+        canvas.drawLine(x1, y1, x2, y2, paint); paint.style = Paint.Style.FILL
     }
 
     private fun circle(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int) {
-        paint.style = Paint.Style.FILL; paint.color = color
-        canvas.drawCircle(cx, cy, radius, paint)
+        paint.style = Paint.Style.FILL; paint.color = color; canvas.drawCircle(cx, cy, radius, paint)
     }
 
     private fun text(canvas: Canvas, value: String, x: Float, y: Float, size: Float, color: Int, align: Paint.Align, bold: Boolean) {
