@@ -1,9 +1,14 @@
 package org.garage.autoservice
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
+import android.widget.FrameLayout
 
 class MainActivity : Activity() {
 
@@ -11,13 +16,44 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Не гасим экран во время игры
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         gameView = GameView(this)
         setContentView(gameView)
         hideSystemUi()
+
+        // Имя запрашивается один раз за проигрыш — когда патруль ГАИ остановился
+        gameView.onNameRequested = { score -> showNameDialog(score) }
+    }
+
+    private fun showNameDialog(score: Int) {
+        if (isFinishing) return
+
+        val input = EditText(this).apply {
+            hint = "Ваше имя"
+            setText(gameView.lastName())
+            filters = arrayOf(InputFilter.LengthFilter(14))
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+                InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+        }
+        val container = FrameLayout(this).apply {
+            setPadding(64, 32, 64, 0)
+            addView(input)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Протокол ГАИ")
+            .setMessage("Счёт: $score. Впишите имя для таблицы лидеров.")
+            .setView(container)
+            .setCancelable(false)
+            .setPositiveButton("Сохранить") { _, _ -> gameView.submitName(input.text.toString()) }
+            .setNegativeButton("Пропустить") { _, _ -> gameView.submitName("") }
+            .show()
+
+        input.requestFocus()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
