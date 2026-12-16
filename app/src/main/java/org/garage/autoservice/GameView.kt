@@ -21,7 +21,7 @@ import kotlin.random.Random
 /**
  * «Автосервис: Очередь на подъёмник».
  * Плавная колонна авто, крупный патруль ГАИ, таблица лидеров,
- * нижняя панель кнопок + свайпы, настройки и 5 уровней со стенами.
+ * нижняя панель кнопок + свайпы, настройки, 5 уровней и живой звук.
  */
 class GameView(context: Context) : View(context) {
 
@@ -32,8 +32,8 @@ class GameView(context: Context) : View(context) {
         private const val FIELD = 600f
         private const val CONTROLS = 150f
         private const val WIDTH = 600f
-        private const val HEIGHT = PANEL + FIELD + CONTROLS   // 800
-        private const val FIELD_BOTTOM = PANEL + FIELD        // 650
+        private const val HEIGHT = PANEL + FIELD + CONTROLS
+        private const val FIELD_BOTTOM = PANEL + FIELD
 
         private const val BASE_FPS = 7.0
         private const val SWIPE_STEP = 24f
@@ -41,6 +41,7 @@ class GameView(context: Context) : View(context) {
         private const val POLICE_SCALE = 2f
         private const val POLICE_SPEED = 420f
         private const val POLICE_CENTER_Y = 165f
+        private const val SIREN_TAIL_MS = 3000
     }
 
     private enum class State { START, PLAYING, GAME_OVER }
@@ -66,7 +67,13 @@ class GameView(context: Context) : View(context) {
         val label: String = "", val dx: Int = 0, val dy: Int = 0
     )
 
-    // --- Палитра ремзоны ---
+    private data class Spark(
+        var x: Float, var y: Float,
+        var vx: Float, var vy: Float,
+        var life: Float, val maxLife: Float, val color: Int, val size: Float
+    )
+
+    // --- Палитра ---
     private val panelBg = Color.rgb(26, 28, 32)
     private val panelBorder = Color.rgb(70, 75, 84)
     private val textWhite = Color.rgb(240, 242, 245)
@@ -74,7 +81,6 @@ class GameView(context: Context) : View(context) {
     private val textRed = Color.rgb(235, 77, 75)
     private val textGray = Color.rgb(170, 176, 186)
     private val surface = Color.rgb(52, 56, 64)
-    private val surfaceHi = Color.rgb(70, 76, 86)
 
     private val masterColor = Color.rgb(245, 195, 20)
     private val sirenBlue = Color.rgb(45, 140, 255)
@@ -106,6 +112,7 @@ class GameView(context: Context) : View(context) {
     private val normalTypeface = Typeface.create("sans-serif", Typeface.NORMAL)
 
     private val prefs = context.getSharedPreferences("autoservice", Context.MODE_PRIVATE)
+    private val audio = GameAudio(context)
     private var highscore = prefs.getInt("highscore", 0)
     private val leaders = mutableListOf<Entry>()
 
@@ -119,6 +126,7 @@ class GameView(context: Context) : View(context) {
 
     // --- Партия ---
     private val cars = mutableListOf<Car>()
+    private val sparks = mutableListOf<Spark>()
     private val turnBuffer = ArrayDeque<Pair<Int, Int>>()
     private var dirX = 1; private var dirY = 0
     private var liftX = 0; private var liftY = 0
@@ -129,7 +137,10 @@ class GameView(context: Context) : View(context) {
     private var paused = false
 
     private var policeCenterX = WIDTH + 60f
+    private var policeStopped = false
+    private var sirenStopAt = 0L
     private var overAtMs = 0L
+    private var crashShake = 0f
     private var nameRequested = false
     private var resultReady = false
     private var lastAddedName: String? = null
@@ -146,7 +157,6 @@ class GameView(context: Context) : View(context) {
 
     var onNameRequested: ((score: Int) -> Unit)? = null
 
-    // --- Кнопки нижней панели ---
     private val buttons = listOf(
         Btn("up", RectF(82f, 654f, 128f, 700f), dx = 0, dy = -1),
         Btn("left", RectF(34f, 702f, 80f, 748f), dx = -1, dy = 0),
@@ -159,14 +169,15 @@ class GameView(context: Context) : View(context) {
         Btn("swipe", RectF(420f, 732f, 566f, 796f), "СВАЙПЫ")
     )
 
-    private val menuPanel = RectF(50f, 80f, 550f, 612f)
+    private val muteRect = RectF(468f, 58f, 592f, 94f)
+    private val menuPanel = RectF(50f, 104f, 550f, 612f)
     private val menuClose = RectF(90f, 548f, 510f, 596f)
     private val settingsRows = listOf(
-        RectF(80f, 160f, 520f, 236f),
-        RectF(80f, 248f, 520f, 324f),
-        RectF(80f, 336f, 520f, 412f)
+        RectF(80f, 176f, 520f, 252f),
+        RectF(80f, 264f, 520f, 340f),
+        RectF(80f, 352f, 520f, 428f)
     )
-    private val levelRows = List(5) { RectF(80f, 140f + it * 78f, 520f, 210f + it * 78f) }
+    private val levelRows = List(5) { RectF(80f, 152f + it * 78f, 520f, 222f + it * 78f) }
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -183,6 +194,7 @@ class GameView(context: Context) : View(context) {
     init {
         loadLeaders()
         resetGame()
+        isFocusable = true
     }
 
     fun resume() {
@@ -190,11 +202,19 @@ class GameView(context: Context) : View(context) {
             running = true; lastFrameNanos = 0L
             Choreographer.getInstance().postFrameCallback(frameCallback)
         }
+        if (state == State.PLAYING && !paused && screen == Screen.NONE) audio.resumeMusic()
+        else audio.startMusic()
     }
 
     fun pause() {
         running = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
+        audio.pauseMusic()
+        audio.stopSiren()
+    }
+
+    fun releaseAudio() {
+        audio.release()
     }
 
     fun lastName(): String = prefs.getString("lastName", "") ?: ""
@@ -224,14 +244,19 @@ class GameView(context: Context) : View(context) {
         cars.add(Car(sx, sy, 1, 0, masterColor))
         cars.add(Car(sx - 1, sy, 1, 0, clientColors[0]))
         cars.add(Car(sx - 2, sy, 1, 0, clientColors[1]))
+        sparks.clear()
         dirX = 1; dirY = 0
         turnBuffer.clear()
         score = 0; colorIdx = 2
         state = State.START; screen = Screen.NONE; paused = false
         policeCenterX = WIDTH + 60f
+        policeStopped = false
+        sirenStopAt = 0L
+        crashShake = 0f
         overAtMs = 0L; nameRequested = false; resultReady = false
         lastAddedName = null; lastAddedScore = -1
         stepAccumulator = 0.0; hasAnchor = false
+        audio.stopSiren()
         spawnLift()
     }
 
@@ -257,7 +282,6 @@ class GameView(context: Context) : View(context) {
                 add(6, 6); add(13, 6); add(6, 13); add(13, 13)
             }
         }
-        // Стартовая зона всегда свободна
         for (y in 8..12) for (x in 7..12) s.remove(y * GRID + x)
         return s
     }
@@ -276,6 +300,8 @@ class GameView(context: Context) : View(context) {
     private fun currentFps(): Double = BASE_FPS + (score / 5) * 1.5
 
     private fun update(dtMs: Double) {
+        val dt = dtMs.toFloat() / 1000f
+
         if (state == State.PLAYING && screen == Screen.NONE && !paused) {
             stepAccumulator += dtMs
             val interval = 1000.0 / currentFps()
@@ -284,15 +310,39 @@ class GameView(context: Context) : View(context) {
                 stepGame(); stepAccumulator -= interval; guard++
             }
         }
+
         if (state == State.GAME_OVER) {
             val target = WIDTH / 2f
             if (policeCenterX > target) {
-                policeCenterX = max(target, policeCenterX - POLICE_SPEED * dtMs.toFloat() / 1000f)
+                policeCenterX = max(target, policeCenterX - POLICE_SPEED * dt)
             }
-            if (policeCenterX <= target + 0.5f && !nameRequested) {
+            if (policeCenterX <= target + 0.5f && !policeStopped) {
+                policeStopped = true
+                sirenStopAt = System.currentTimeMillis() + SIREN_TAIL_MS
+            }
+            if (policeStopped && !nameRequested) {
                 nameRequested = true
                 val cb = onNameRequested
                 if (cb != null) cb(score) else submitName("")
+            }
+            if (sirenStopAt > 0L && System.currentTimeMillis() >= sirenStopAt) {
+                audio.stopSiren()
+                sirenStopAt = 0L
+            }
+        }
+
+        if (crashShake > 0f) crashShake = max(0f, crashShake - dt * 26f)
+
+        if (sparks.isNotEmpty()) {
+            val it = sparks.listIterator()
+            while (it.hasNext()) {
+                val p = it.next()
+                p.life -= dt
+                if (p.life <= 0f) { it.remove(); continue }
+                p.x += p.vx * dt
+                p.y += p.vy * dt
+                p.vy += 240f * dt
+                p.vx *= 0.985f
             }
         }
     }
@@ -320,7 +370,13 @@ class GameView(context: Context) : View(context) {
                 if (cars[i].x == nx && cars[i].y == ny) { hitQueue = true; break }
             }
         }
-        if (outOfBounds || hitWall || hitQueue) { gameOver(); return }
+        if (outOfBounds || hitWall || hitQueue) {
+            val cx = (head.x + dirX * 0.5f).coerceIn(0f, GRID - 1f) * CELL + CELL / 2f
+            val cy = (head.y + dirY * 0.5f).coerceIn(0f, GRID - 1f) * CELL + PANEL + CELL / 2f
+            spawnCrashSparks(cx, cy)
+            gameOver()
+            return
+        }
 
         head.x = nx; head.y = ny; head.dirX = dirX; head.dirY = dirY
         for (i in 1 until cars.size) {
@@ -333,11 +389,12 @@ class GameView(context: Context) : View(context) {
             val newColor = clientColors[colorIdx % clientColors.size]; colorIdx++
             cars.add(Car(tail.prevX, tail.prevY, tail.prevDirX, tail.prevDirY, newColor))
             score++
+            audio.playCollect()
+            spawnCollectSparks(nx * CELL + CELL / 2f, ny * CELL + PANEL + CELL / 2f, levels[levelIndex].accent)
             if (score > highscore) { highscore = score; prefs.edit().putInt("highscore", highscore).apply() }
             if (cars.size + walls.size < GRID * GRID) spawnLift()
         }
 
-        // При проезде сквозь край не тянем спрайт через всё поле
         for (car in cars) {
             if (abs(car.x - car.prevX) > 1 || abs(car.y - car.prevY) > 1) {
                 car.prevX = car.x; car.prevY = car.y
@@ -346,11 +403,48 @@ class GameView(context: Context) : View(context) {
         }
     }
 
+    private fun spawnCrashSparks(cx: Float, cy: Float) {
+        repeat(26) {
+            val a = Random.nextFloat() * 6.2832f
+            val sp = 90f + Random.nextFloat() * 260f
+            val life = 0.35f + Random.nextFloat() * 0.55f
+            sparks.add(
+                Spark(
+                    cx, cy,
+                    kotlin.math.cos(a) * sp, kotlin.math.sin(a) * sp - 60f,
+                    life, life,
+                    if (Random.nextFloat() < 0.5f) Color.rgb(255, 200, 70) else Color.rgb(255, 110, 60),
+                    1.6f + Random.nextFloat() * 2.4f
+                )
+            )
+        }
+    }
+
+    private fun spawnCollectSparks(cx: Float, cy: Float, accent: Int) {
+        repeat(12) {
+            val a = Random.nextFloat() * 6.2832f
+            val sp = 50f + Random.nextFloat() * 120f
+            val life = 0.25f + Random.nextFloat() * 0.35f
+            sparks.add(
+                Spark(cx, cy, kotlin.math.cos(a) * sp, kotlin.math.sin(a) * sp - 40f, life, life, accent, 1.4f + Random.nextFloat() * 1.8f)
+            )
+        }
+    }
+
     private fun gameOver() {
         state = State.GAME_OVER
         policeCenterX = WIDTH + 60f
+        policeStopped = false
         overAtMs = System.currentTimeMillis()
         hasAnchor = false
+        crashShake = 12f
+
+        audio.playCrash()
+        audio.pauseMusic()
+        val approachMs = (((WIDTH + 60f - WIDTH / 2f) / POLICE_SPEED) * 1000f).toInt()
+        sirenStopAt = 0L
+        audio.startSiren(approachMs)
+
         if (score > highscore) { highscore = score; prefs.edit().putInt("highscore", highscore).apply() }
     }
 
@@ -363,7 +457,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun steer(dx: Int, dy: Int) {
-        if (state == State.START) state = State.PLAYING
+        if (state == State.START) { state = State.PLAYING; audio.startMusic() }
         if (state == State.PLAYING && screen == Screen.NONE && !paused) queueTurn(dx, dy)
     }
 
@@ -373,6 +467,7 @@ class GameView(context: Context) : View(context) {
         walls = wallsFor(levelIndex)
         resetGame()
         screen = Screen.NONE
+        audio.playClick()
     }
 
     private fun buttonAt(x: Float, y: Float): Btn? = buttons.firstOrNull { it.r.contains(x, y) }
@@ -380,12 +475,20 @@ class GameView(context: Context) : View(context) {
     private fun pressButton(b: Btn) {
         pressedId = b.id
         when (b.id) {
-            "up", "down", "left", "right" -> steer(b.dx, b.dy)
-            "level" -> if (state != State.GAME_OVER) screen = Screen.LEVELS
-            "settings" -> if (state != State.GAME_OVER) screen = Screen.SETTINGS
-            "restart" -> { resetGame(); state = State.PLAYING }
-            "pause" -> if (state == State.PLAYING && screen == Screen.NONE) paused = !paused
-            "swipe" -> { swipesEnabled = !swipesEnabled; prefs.edit().putBoolean("swipes", swipesEnabled).apply() }
+            "up", "down", "left", "right" -> { audio.playClick(); steer(b.dx, b.dy) }
+            "level" -> if (state != State.GAME_OVER) { screen = Screen.LEVELS; audio.playClick() }
+            "settings" -> if (state != State.GAME_OVER) { screen = Screen.SETTINGS; audio.playClick() }
+            "restart" -> { resetGame(); state = State.PLAYING; audio.playClick(); audio.startMusic() }
+            "pause" -> if (state == State.PLAYING && screen == Screen.NONE) {
+                paused = !paused
+                audio.playClick()
+                if (paused) audio.pauseMusic() else audio.resumeMusic()
+            }
+            "swipe" -> {
+                swipesEnabled = !swipesEnabled
+                prefs.edit().putBoolean("swipes", swipesEnabled).apply()
+                audio.playClick()
+            }
         }
     }
 
@@ -395,6 +498,11 @@ class GameView(context: Context) : View(context) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (muteRect.contains(lx, ly)) {
+                    audio.toggleMute()
+                    audio.playClick()
+                    return true
+                }
                 if (screen != Screen.NONE) { handleMenuTouch(lx, ly); return true }
                 if (ly >= FIELD_BOTTOM) {
                     controlTouch = true
@@ -402,10 +510,12 @@ class GameView(context: Context) : View(context) {
                     return true
                 }
                 when (state) {
-                    State.START -> state = State.PLAYING
-                    State.GAME_OVER -> if (resultReady && System.currentTimeMillis() - overAtMs > 600) { resetGame(); state = State.PLAYING }
+                    State.START -> { state = State.PLAYING; audio.startMusic() }
+                    State.GAME_OVER -> if (resultReady && System.currentTimeMillis() - overAtMs > 600) {
+                        resetGame(); state = State.PLAYING; audio.startMusic()
+                    }
                     State.PLAYING -> {
-                        if (paused) paused = false
+                        if (paused) { paused = false; audio.resumeMusic() }
                         else if (swipesEnabled) { hasAnchor = true; anchorX = lx; anchorY = ly }
                     }
                 }
@@ -415,7 +525,7 @@ class GameView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 if (controlTouch) {
                     val b = buttonAt(lx, ly)
-                    if (b != null && b.id != pressedId && b.dx != 0 || b != null && b.id != pressedId && b.dy != 0) {
+                    if (b != null && b.id != pressedId && (b.dx != 0 || b.dy != 0)) {
                         steer(b.dx, b.dy); pressedId = b.id
                     }
                     return true
@@ -438,12 +548,12 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun handleMenuTouch(x: Float, y: Float) {
-        if (menuClose.contains(x, y)) { screen = Screen.NONE; return }
+        if (menuClose.contains(x, y)) { screen = Screen.NONE; audio.playClick(); return }
         if (screen == Screen.SETTINGS) {
             when {
-                settingsRows[0].contains(x, y) -> { wrap = !wrap; prefs.edit().putBoolean("wrap", wrap).apply() }
-                settingsRows[1].contains(x, y) -> { swipesEnabled = !swipesEnabled; prefs.edit().putBoolean("swipes", swipesEnabled).apply() }
-                settingsRows[2].contains(x, y) -> { smoothEnabled = !smoothEnabled; prefs.edit().putBoolean("smooth", smoothEnabled).apply() }
+                settingsRows[0].contains(x, y) -> { wrap = !wrap; prefs.edit().putBoolean("wrap", wrap).apply(); audio.playClick() }
+                settingsRows[1].contains(x, y) -> { swipesEnabled = !swipesEnabled; prefs.edit().putBoolean("swipes", swipesEnabled).apply(); audio.playClick() }
+                settingsRows[2].contains(x, y) -> { smoothEnabled = !smoothEnabled; prefs.edit().putBoolean("smooth", smoothEnabled).apply(); audio.playClick() }
             }
         } else if (screen == Screen.LEVELS) {
             for (i in levelRows.indices) if (levelRows[i].contains(x, y)) { selectLevel(i); return }
@@ -456,7 +566,14 @@ class GameView(context: Context) : View(context) {
         super.onDraw(canvas)
         canvas.drawColor(Color.BLACK)
         val save = canvas.save()
-        canvas.translate(offX, offY); canvas.scale(scale, scale)
+        canvas.translate(offX, offY)
+        canvas.scale(scale, scale)
+        if (crashShake > 0f) {
+            canvas.translate(
+                (Random.nextFloat() - 0.5f) * crashShake,
+                (Random.nextFloat() - 0.5f) * crashShake
+            )
+        }
         drawGame(canvas)
         canvas.restoreToCount(save)
     }
@@ -471,6 +588,7 @@ class GameView(context: Context) : View(context) {
             (stepAccumulator / (1000.0 / currentFps())).toFloat().coerceIn(0f, 1f)
         } else 1f
         for (i in cars.indices.reversed()) drawCar(canvas, cars[i], i == 0, t)
+        drawSparks(canvas)
 
         if (state == State.GAME_OVER) {
             drawPolice(canvas)
@@ -486,8 +604,16 @@ class GameView(context: Context) : View(context) {
         }
 
         drawTopPanel(canvas, lv)
+        drawMuteButton(canvas, lv)
         if (screen != Screen.NONE) drawMenu(canvas, lv)
         drawControls(canvas, lv)
+    }
+
+    private fun drawSparks(canvas: Canvas) {
+        for (p in sparks) {
+            val k = (p.life / p.maxLife).coerceIn(0f, 1f)
+            circle(canvas, p.x, p.y, p.size * k, Color.argb((220 * k).toInt(), Color.red(p.color), Color.green(p.color), Color.blue(p.color)))
+        }
     }
 
     private fun drawGridFloor(canvas: Canvas, lv: Level) {
@@ -513,6 +639,33 @@ class GameView(context: Context) : View(context) {
         text(canvas, "Подъёмники: $score", 16f, 33f, 22f, textYellow, Paint.Align.LEFT, true)
         text(canvas, "x$speedLevel", WIDTH / 2f, 33f, 22f, lv.accent, Paint.Align.CENTER, true)
         text(canvas, "Рекорд: $highscore", WIDTH - 16f, 33f, 22f, textWhite, Paint.Align.RIGHT, true)
+    }
+
+    private fun drawMuteButton(canvas: Canvas, lv: Level) {
+        val on = !audio.muted
+        val border = if (on) lv.accent else panelBorder
+        roundRect(canvas, muteRect.left, muteRect.top, muteRect.right, muteRect.bottom, 10f, Color.argb(215, 26, 28, 32))
+        strokeRect(canvas, muteRect.left, muteRect.top, muteRect.right, muteRect.bottom, border, 2f)
+
+        val cx = muteRect.left + 22f
+        val cy = muteRect.centerY()
+        val fg = if (on) textWhite else textGray
+        fillRect(canvas, cx - 8f, cy - 4f, cx - 3f, cy + 4f, fg)
+        arrowPath.reset()
+        arrowPath.moveTo(cx - 3f, cy - 4f); arrowPath.lineTo(cx + 4f, cy - 10f)
+        arrowPath.lineTo(cx + 4f, cy + 10f); arrowPath.lineTo(cx - 3f, cy + 4f)
+        arrowPath.close()
+        paint.style = Paint.Style.FILL; paint.color = fg
+        canvas.drawPath(arrowPath, paint)
+        if (on) {
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f; paint.color = fg
+            canvas.drawArc(cx + 2f, cy - 9f, cx + 14f, cy + 9f, -55f, 110f, false, paint)
+            paint.style = Paint.Style.FILL
+        } else {
+            line(canvas, cx + 6f, cy - 6f, cx + 16f, cy + 6f, textRed, 2.5f)
+            line(canvas, cx + 16f, cy - 6f, cx + 6f, cy + 6f, textRed, 2.5f)
+        }
+        text(canvas, if (on) "ЗВУК ВКЛ" else "ЗВУК ВЫКЛ", muteRect.left + 44f, cy + 5f, 13f, fg, Paint.Align.LEFT, true)
     }
 
     private fun drawLift(canvas: Canvas, lv: Level) {
@@ -561,8 +714,9 @@ class GameView(context: Context) : View(context) {
         fillRect(canvas, -7f, 10f, -4f, 12f, taillight)
         fillRect(canvas, 4f, 10f, 7f, 12f, taillight)
         if (isMaster) {
-            roundRect(canvas, -4f, -1f, 0f, 2f, 1f, sirenBlue)
-            roundRect(canvas, 0f, -1f, 4f, 2f, 1f, textRed)
+            val blink = (System.currentTimeMillis() / 220L) % 2L == 0L
+            roundRect(canvas, -4f, -1f, 0f, 2f, 1f, if (blink) sirenBlue else Color.rgb(30, 60, 110))
+            roundRect(canvas, 0f, -1f, 4f, 2f, 1f, if (blink) Color.rgb(60, 25, 25) else textRed)
         }
     }
 
@@ -570,6 +724,13 @@ class GameView(context: Context) : View(context) {
         val sirenOn = (System.currentTimeMillis() / 150L) % 2L == 0L
         paint.style = Paint.Style.FILL; paint.color = Color.argb(110, 0, 0, 0)
         canvas.drawOval(policeCenterX - 42f, POLICE_CENTER_Y + 26f, policeCenterX + 42f, POLICE_CENTER_Y + 40f, paint)
+
+        // световые конусы мигалки поверх поля
+        if (sirenOn) {
+            circle(canvas, policeCenterX - 14f, POLICE_CENTER_Y, 78f, Color.argb(26, 45, 140, 255))
+            circle(canvas, policeCenterX + 14f, POLICE_CENTER_Y, 78f, Color.argb(26, 235, 77, 75))
+        }
+
         val save = canvas.save()
         canvas.translate(policeCenterX, POLICE_CENTER_Y); canvas.rotate(-90f); canvas.scale(POLICE_SCALE, POLICE_SCALE)
         roundRect(canvas, -11f, -9f, -8f, -3f, 1f, wheelColor)
@@ -665,13 +826,13 @@ class GameView(context: Context) : View(context) {
         strokeRect(canvas, menuPanel.left, menuPanel.top, menuPanel.right, menuPanel.bottom, lv.accent, 2f)
         val cx = WIDTH / 2f
         if (screen == Screen.SETTINGS) {
-            text(canvas, "НАСТРОЙКИ", cx, 122f, 30f, textWhite, Paint.Align.CENTER, true)
+            text(canvas, "НАСТРОЙКИ", cx, 146f, 30f, textWhite, Paint.Align.CENTER, true)
             drawToggleRow(canvas, settingsRows[0], "Проезд сквозь края", "Колонна появляется с противоположной стороны", wrap, lv.accent)
             drawToggleRow(canvas, settingsRows[1], "Управление свайпами", "Кнопки внизу работают всегда", swipesEnabled, lv.accent)
             drawToggleRow(canvas, settingsRows[2], "Плавное движение", "Интерполяция между клетками", smoothEnabled, lv.accent)
-            text(canvas, "Настройки применяются сразу и сохраняются на устройстве.", cx, 470f, 16f, textGray, Paint.Align.CENTER, false)
+            text(canvas, "Звук переключается кнопкой в правом верхнем углу.", cx, 480f, 16f, textGray, Paint.Align.CENTER, false)
         } else {
-            text(canvas, "ВЫБОР УРОВНЯ", cx, 122f, 30f, textWhite, Paint.Align.CENTER, true)
+            text(canvas, "ВЫБОР УРОВНЯ", cx, 136f, 30f, textWhite, Paint.Align.CENTER, true)
             for (i in levels.indices) {
                 val r = levelRows[i]; val l = levels[i]; val sel = i == levelIndex
                 roundRect(canvas, r.left, r.top, r.right, r.bottom, 12f, if (sel) Color.rgb(36, 40, 48) else Color.rgb(30, 33, 40))
@@ -682,7 +843,7 @@ class GameView(context: Context) : View(context) {
                 text(canvas, "Стены: ${levelWallCounts[i]}", r.right - 44f, r.top + 30f, 14f, textGray, Paint.Align.RIGHT, false)
                 if (sel) drawCheck(canvas, r.right - 24f, r.centerY(), l.accent)
             }
-            text(canvas, "Смена уровня начинает новую смену.", cx, 536f, 15f, textGray, Paint.Align.CENTER, false)
+            text(canvas, "Смена уровня начинает новую смену.", cx, 540f, 15f, textGray, Paint.Align.CENTER, false)
         }
         roundRect(canvas, menuClose.left, menuClose.top, menuClose.right, menuClose.bottom, 12f, lv.accent)
         text(canvas, "ЗАКРЫТЬ", menuClose.centerX(), menuClose.centerY() + 6f, 18f, Color.rgb(16, 18, 22), Paint.Align.CENTER, true)
