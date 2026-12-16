@@ -117,7 +117,7 @@ class GameView(context: Context) : View(context) {
     private var highscore = prefs.getInt("highscore", 0)
     private val leaders = mutableListOf<Entry>()
 
-    private var levelIndex = prefs.getInt("level", 0).coerceIn(0, levels.size -  ￥￥1)
+    private var levelIndex = prefs.getInt("level", 0).coerceIn(0, levels.size - 1)
     private var walls = wallsFor(levelIndex)
     private val levelWallCounts = IntArray(levels.size) { wallsFor(it).size }
 
