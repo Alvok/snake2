@@ -2,6 +2,7 @@ package org.garage.autoservice
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.media.AudioManager
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
@@ -17,6 +18,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         gameView = GameView(this)
         setContentView(gameView)
@@ -68,6 +70,11 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         gameView.pause()
+    }
+
+    override fun onDestroy() {
+        gameView.releaseAudio()
+        super.onDestroy()
     }
 
     @Suppress("DEPRECATION")
