@@ -715,12 +715,21 @@ class GameView(context: Context) : View(context) {
         fillRect(canvas, 0f, 0f, WIDTH, PANEL, panelBg)
         line(canvas, 0f, PANEL - 1f, WIDTH, PANEL - 1f, panelBorder, 2f)
 
-        text(canvas, "Подъёмники: $score", 160f, 28f, 20f, textYellow, Paint.Align.LEFT, true)
-        text(canvas, "Рекорд: $highscore", 160f, 52f, 15f, textGray, Paint.Align.LEFT, false)
-
+        val left = 160f
+        val right = 486f   // правая граница текста — прямо перед кнопкой уровней
         val speedLevel = 1 + score / 5
-        text(canvas, "x$speedLevel", 300f, 28f, 19f, lv.accent, Paint.Align.CENTER, true)
-        text(canvas, lv.name, 300f, 52f, 14f, textGray, Paint.Align.CENTER, false)
+        val speedLabel = "Скорость x$speedLevel"
+
+        // Правая колонка: скорость и название уровня
+        text(canvas, speedLabel, right, 28f, 16f, lv.accent, Paint.Align.RIGHT, true)
+        text(canvas, lv.name, right, 52f, 14f, textGray, Paint.Align.RIGHT, false)
+
+        // Левая колонка: счёт с авто-сжатием под доступную ширину
+        val maxScoreW = right - left - measure(speedLabel, 16f, true) - 14f
+        var scoreSize = 20f
+        while (scoreSize > 13f && measure("Подъёмники: $score", scoreSize, true) > maxScoreW) scoreSize -= 1f
+        text(canvas, "Подъёмники: $score", left, 28f, scoreSize, textYellow, Paint.Align.LEFT, true)
+        text(canvas, "Рекорд: $highscore", left, 52f, 15f, textGray, Paint.Align.LEFT, false)
 
         drawIconButton(canvas, muteRect, "mute", !audio.muted, lv) { c, fg -> drawSpeaker(c, fg, !audio.muted) }
         drawIconButton(canvas, resetRect, "reset", true, lv) { c, fg -> drawResetIcon(c, fg) }
@@ -729,6 +738,12 @@ class GameView(context: Context) : View(context) {
         }
         drawIconButton(canvas, levelsRect, "levels", state != State.GAME_OVER, lv) { c, fg -> drawLevelsIcon(c, fg) }
         drawIconButton(canvas, gearRect, "gear", state != State.GAME_OVER, lv) { c, fg -> drawGearIcon(c, fg) }
+    }
+
+    private fun measure(value: String, size: Float, bold: Boolean): Float {
+        textPaint.textSize = size
+        textPaint.typeface = if (bold) boldTypeface else normalTypeface
+        return textPaint.measureText(value)
     }
 
     private fun drawIconButton(
